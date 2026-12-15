@@ -9,6 +9,9 @@ their own 404s into redirects. Django's own fixes win.
 
 A failure (database error, bad stored data) is logged on the ``seo_suite``
 logger and the original 404 is returned.
+
+With ``NOT_FOUND_LOG`` on, a GET or HEAD 404 that no rule matched is also
+counted in the 404 log (:mod:`.notfound`), which never raises.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from django.utils.deprecation import MiddlewareMixin
 from ...sites import get_current_site_id
 from .hits import record_hit
 from .lookup import RedirectMatch, match
+from .notfound import record_not_found
 
 logger = logging.getLogger("seo_suite")
 
@@ -118,8 +122,11 @@ class RedirectMiddleware(MiddlewareMixin):
 
     @staticmethod
     def _redirect(request) -> HttpResponse | None:
-        found = match(request.path_info, get_current_site_id(request), translation.get_language())
+        site_id = get_current_site_id(request)
+        found = match(request.path_info, site_id, translation.get_language())
         if found is None:
+            # 404 log: a real 404 no rule handled (never raises; bounded, see notfound.py).
+            record_not_found(request, site_id)
             return None
         redirect = build_response(found, request.META.get("QUERY_STRING", ""))
         if redirect is not None:
