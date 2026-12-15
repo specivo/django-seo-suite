@@ -1,7 +1,8 @@
-"""How ``seo_snapshot`` asks for a URL: in-process through Django's test client, or over HTTP.
+"""How ``seo_snapshot`` asks for a URL: in-process through Django's WSGI handler, or over HTTP.
 
-**In-process** (the default, :class:`InProcessFetcher`): ``django.test.Client`` runs the
-project's real URLconf and middleware without a network. Each request:
+**In-process** (the default, :class:`InProcessFetcher`): a ``WSGIHandler`` runs the project's
+real URLconf and middleware without a network, on requests built by ``RequestFactory`` (no
+cookies, so nothing carries from one URL to the next). Each request:
 
 - runs inside ``transaction.atomic()`` on every database alias and is rolled back, so
   rows a view writes (the 404 log, automatic redirects, a view's own counters) are
@@ -107,8 +108,8 @@ def _keep_open(connection) -> Callable[[], None]:
 
     Inside the rollback transaction the connection's autocommit differs from its settings, so
     the receiver would close it, and the transaction with it, on any file or server database.
-    Disconnecting the receiver is not enough: the test client's streaming wrapper reconnects it
-    while the response closes, just before the signal is sent.
+    Disconnecting the receiver is not enough: something else (``django.test.Client`` does, in its
+    streaming wrapper) may reconnect it while the response closes, before the signal is sent.
     """
     connection.close_if_unusable_or_obsolete = lambda: None
     return lambda: connection.__dict__.pop("close_if_unusable_or_obsolete", None)
@@ -139,14 +140,26 @@ def rolled_back():
 
 
 class InProcessFetcher:
-    """Ask the project itself through ``django.test.Client``. Use as a context manager."""
+    """Ask the project itself: a ``WSGIHandler`` with the project's middleware. Use as a context manager.
+
+    Not ``django.test.Client``: on every request its handler disconnects and reconnects
+    ``close_old_connections``, and each reconnect leaves a ``weakref.finalize`` on that module-level
+    function for the life of the process (a few hundred bytes a request, 68 MB at 100,000 URLs).
+    """
 
     def __init__(self, options: FetchOptions):
-        from django.test import Client
+        from django.core.handlers.wsgi import WSGIHandler
+        from django.test import RequestFactory
 
         self.options = options
-        self.client = Client(HTTP_HOST=options.host, HTTP_USER_AGENT=user_agent(), raise_request_exception=False)
+        self.factory = RequestFactory(HTTP_HOST=options.host, HTTP_USER_AGENT=user_agent())
+        self.handler = WSGIHandler()
         self._stack = contextlib.ExitStack()
+
+    def _get(self, target: str):
+        """One GET through the middleware; no cookies are kept, so nothing carries to the next URL."""
+        environ = self.factory.get(target, secure=self.options.secure, **{CHECK_REQUEST_META: "1"}).environ
+        return self.handler(environ, lambda status, headers, exc_info=None: None)
 
     def __enter__(self):
         from django.test.utils import override_settings
@@ -166,10 +179,9 @@ class InProcessFetcher:
 
     def fetch(self, target: str) -> dict:
         url = self.url_for(target)
-        self.client.cookies.clear()  # no session, language or CSRF cookie carried to the next URL
         try:
             with rolled_back():
-                response = self.client.get(target, secure=self.options.secure, **{CHECK_REQUEST_META: "1"})
+                response = self._get(target)
                 body = self._body(response)
         except ContainmentLost:
             raise
@@ -205,7 +217,7 @@ class InProcessFetcher:
         """``(status, text)`` of a plain-text resource such as ``/robots.txt``; ``None`` on failure."""
         try:
             with rolled_back():
-                response = self.client.get(target, secure=self.options.secure, **{CHECK_REQUEST_META: "1"})
+                response = self._get(target)
                 body = self._body(response)
         except Exception:  # noqa: BLE001
             logger.debug("seo_suite: snapshot of %s failed", target, exc_info=True)

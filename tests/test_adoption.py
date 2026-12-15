@@ -680,28 +680,46 @@ class TestSnapshotInProcess:
         assert not [r for r in caplog.records if r.name == "django.request"]
         assert logging.getLogger("django.request").filters == []  # the filter is removed after the run
 
+    def _environs(self, fetcher):
+        seen = []
+        original = fetcher.handler
+
+        def spy(environ, start_response):
+            seen.append(dict(environ))
+            return original(environ, start_response)
+
+        fetcher.handler = spy
+        return seen
+
     def test_requests_carry_the_check_marker(self, site, tmp_path):
         fetcher = InProcessFetcher(FetchOptions(host=HOST))
-        seen = []
+        seen = self._environs(fetcher)
         with override_settings(ROOT_URLCONF="tests.adoption_urls"), fetcher:
-            from django.test.signals import template_rendered  # noqa: F401 - a request runs below
-
-            original = fetcher.client.get
-
-            def spy(path, **extra):
-                seen.append(extra)
-                return original(path, **extra)
-
-            fetcher.client.get = spy
             fetcher.fetch("/")
-        assert seen == [{"secure": True, "SEO_SUITE_CHECK": "1"}]
+        [environ] = seen
+        assert environ["SEO_SUITE_CHECK"] == "1" and environ["wsgi.url_scheme"] == "https"
+        assert environ["HTTP_HOST"] == HOST and environ["HTTP_USER_AGENT"].startswith("django-seo-suite-snapshot/")
 
     def test_cookies_are_not_carried_between_urls(self, site):
         fetcher = InProcessFetcher(FetchOptions(host=HOST))
+        seen = self._environs(fetcher)
         with override_settings(ROOT_URLCONF="tests.adoption_urls"), fetcher:
-            fetcher.client.cookies["sessionid"] = "from-an-earlier-url"
             fetcher.fetch("/")
-            assert "sessionid" not in fetcher.client.cookies
+            fetcher.fetch("/articles/first/")
+        assert [environ.get("HTTP_COOKIE", "") for environ in seen] == ["", ""]
+
+    def test_memory_does_not_grow_with_the_url_count(self, site, tmp_path):
+        """``django.test.Client`` leaves a ``weakref.finalize`` per request for the life of the process."""
+        import gc
+        import weakref
+
+        urls = tmp_path / "urls.txt"
+        urls.write_text("".join(f"/seo/page-{n}/\n" for n in range(600)), encoding="utf-8")
+        gc.collect()
+        before = len(weakref.finalize._registry)
+        snapshot("--urls", str(urls), "--output", str(tmp_path / "s.jsonl"))
+        gc.collect()
+        assert len(weakref.finalize._registry) - before < 50  # the test client left 2 a request: 1,200
 
     def test_closing_a_response_does_not_close_the_connection(self, site, tmp_path, monkeypatch):
         """``request_finished`` runs ``close_old_connections``, which would end the rollback transaction
