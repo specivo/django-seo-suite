@@ -54,6 +54,17 @@ class TestAllowlistGating:
             md = provider.provide(Context(object=cat, language="en"))
         assert md.title == "Override Title"
 
+    def test_a_proxy_of_an_allowlisted_model_gets_the_rows_of_its_concrete_model(self, SeoObject, provider):
+        from tests.testapp.models import Listing, ListingProxy
+
+        listing = Listing.objects.create(name="X", slug="x")
+        _make_seoobject(SeoObject, listing, title="Override Title")
+        proxy = ListingProxy.objects.get(pk=listing.pk)
+        with override_settings(SEO_SUITE={"OBJECT_MODELS": ["testapp.Listing"]}):
+            assert provider.provide(Context(object=proxy, language="en")).title == "Override Title"
+        with override_settings(SEO_SUITE={"OBJECT_MODELS": ["testapp.ListingProxy"]}):
+            assert provider.provide(Context(object=listing, language="en")).title == "Override Title"
+
     def test_allowlist_case_insensitive(self, SeoObject, provider):
         from tests.testapp.models import Category
 
