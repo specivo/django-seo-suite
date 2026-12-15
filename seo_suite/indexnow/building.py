@@ -17,7 +17,7 @@ import posixpath
 import types
 from collections.abc import Iterable
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from django.contrib.sitemaps import Sitemap
 from django.db.models import QuerySet
@@ -116,7 +116,7 @@ def _hidden_config():
 
 def is_submittable(url: str, host: str, *, scope: str = "/", hidden=None) -> bool:
     """Whether ``url`` may go in a batch for ``host``: same host, http(s), inside the key scope, not hidden."""
-    from ..sitemaps.hidden import mentions_hidden
+    from ..sitemaps.hidden import reveals_hidden
 
     if not isinstance(url, str) or len(url) > 2048:
         return False
@@ -125,9 +125,8 @@ def is_submittable(url: str, host: str, *, scope: str = "/", hidden=None) -> boo
         return False
     if not (parts.path or "/").startswith(scope):
         return False
-    hidden = hidden if hidden is not None else _hidden_config()
-    # The decoded path too (``/%73ecret/``), and the whole URL (a hidden path in the query).
-    return not any(mentions_hidden(text, hidden) for text in (unquote(parts.path or "/"), url))
+    # The whole URL, decoded until it stops changing, ignoring case: path, query and fragment.
+    return not reveals_hidden(url, hidden if hidden is not None else _hidden_config(), anywhere=True)
 
 
 def group_by_host(urls: Iterable[str]) -> dict[str, list[str]]:

@@ -579,6 +579,42 @@ class TestHardening:
         assert not is_submittable(f"https://{HOST}/a/?next=/k7f3q9x2m4p8r1t6w3z5/", HOST)
         assert is_submittable(f"https://{HOST}/a/?next=/b/", HOST)
 
+    @pytest.mark.parametrize(
+        "tail",
+        [
+            "/%6B7f3q9x2m4p8r1t6w3z5/page/",  # path, single
+            "/%256B7f3q9x2m4p8r1t6w3z5/page/",  # path, double
+            "/K7F3Q9X2M4P8R1T6W3Z5/page/",  # path, upper case
+            "/page?next=%2Fk7f3q9x2m4p8r1t6w3z5%2Fsitemap.xml",  # query, single
+            "/page?next=%252Fk7f3q9x2m4p8r1t6w3z5%252Fsitemap.xml",  # query, double
+            "/page?next=%2fK7F3q9x2m4p8r1t6w3z5%2Fsitemap.xml",  # query, mixed case
+            "/page?next=%25%32%46k7f3q9x2m4p8r1t6w3z5",  # query, encoded escape
+            "/page?next=k7f3q9x2m4p8r1t6w3z5",  # query, no slash before it
+            "/page#%2Fk7f3q9x2m4p8r1t6w3z5%2F",  # fragment, single
+            "/page#%252Fk7F3q9x2m4p8r1t6w3z5",  # fragment, double, mixed case
+            "/page?q=a+%2Fk7f3q9x2m4p8r1t6w3z5",  # '+' form
+            "/page?q=a%20%2Fk7f3q9x2m4p8r1t6w3z5",  # '%20' form
+            "/page?u=https%3A%2F%2Fexample.com%2Fk7f3q9x2m4p8r1t6w3z5%2Fsitemap.xml",  # absolute URL in a query
+            "/page?u=https://example.com/k7f3q9x2m4p8r1t6w3z5/sitemap.xml",
+        ],
+    )
+    def test_hidden_path_never_submittable_in_any_encoding(self, settings, tail):
+        settings.SEO_SUITE = {
+            **settings.SEO_SUITE,
+            "SITEMAPS": {"articles": PublishedSitemap, "secret": SecretSitemap},
+            "SITEMAP_HIDDEN": {"secret_path": "k7f3q9x2m4p8r1t6w3z5", "sections": ["secret"]},
+        }
+        assert not is_submittable(f"https://{HOST}{tail}", HOST)
+
+    @pytest.mark.parametrize("tail", ["/a/?q=b+c", "/a/?q=b%20c", "/a/?next=%2Fb%2F", "/a/#top"])
+    def test_ordinary_encoded_urls_still_submittable(self, settings, tail):
+        settings.SEO_SUITE = {
+            **settings.SEO_SUITE,
+            "SITEMAPS": {"articles": PublishedSitemap, "secret": SecretSitemap},
+            "SITEMAP_HIDDEN": {"secret_path": "k7f3q9x2m4p8r1t6w3z5", "sections": ["secret"]},
+        }
+        assert is_submittable(f"https://{HOST}{tail}", HOST)
+
     def test_canonical_domain_is_the_only_own_host(self, on):
         from seo_suite.indexnow.building import own_hosts
 
