@@ -308,6 +308,65 @@ uvx complexipy seo_suite --failed        # functions above cognitive complexity 
 uv run --no-project --with "complexipy>=9,<10" python scripts/complexity_diff.py --base main
 ```
 
+### Other databases
+
+The suite runs on in-memory SQLite. `SEO_SUITE_TEST_DATABASE_URL` points it at
+another database; the driver is installed for the test run only:
+
+| URL | Database | Driver |
+|-----|----------|--------|
+| `sqlite:///path/to/file.sqlite3` | SQLite in a file (journal mode `DELETE`); `sqlite:////abs/path` for an absolute path | none |
+| `sqlite:///path/to/file.sqlite3?journal_mode=wal` | SQLite in a file, WAL | none |
+| `postgres://user:pass@host:5432/name` | PostgreSQL | `psycopg[binary]` |
+| `mysql://user:pass@127.0.0.1:3306/name` | MySQL or MariaDB, `utf8mb4` | `mysqlclient` |
+
+CI runs the default and the sites variants on PostgreSQL 17 and MySQL 8.4;
+file-based SQLite and MariaDB are tested locally. The SQLite file is deleted
+and recreated by every run. The PostgreSQL, MySQL and
+MariaDB user must be allowed to create and drop the `test_<name>` database.
+
+`scripts/test-databases.sh` runs the default and the sites variants on each
+database. MySQL 8.4 and MariaDB 10.11 run in throwaway Docker containers
+(`djseo-test-mysql` on port 33306, `djseo-test-mariadb` on 33307, data in tmpfs),
+started one at a time and removed when the run ends; PostgreSQL runs only when
+`SEO_SUITE_TEST_POSTGRES_URL` names an existing server:
+
+```bash
+PYTHON=.venv/bin/python sh scripts/test-databases.sh                      # every database
+sh scripts/test-databases.sh sqlitewal mariadb                             # some of them
+sh scripts/test-databases.sh mysql -- tox -e db-py312-dj52-mysql           # any command, per database
+SEO_SUITE_TEST_MYSQL_PORT=43306 sh scripts/test-databases.sh mysql         # another host port
+```
+
+The tox environments `db-py312-dj52-{sqlitefile,sqlitewal,postgres,mysql,mariadb}`
+do the same with their own virtualenv and drivers; for the server databases
+they read `SEO_SUITE_TEST_{POSTGRES,MYSQL,MARIADB}_URL` (defaults match the
+script's ports). `mysqlclient` builds from source on macOS: install the MySQL
+client libraries (`brew install mysql-client`) and set
+`PKG_CONFIG_PATH=$(brew --prefix mysql-client)/lib/pkgconfig`.
+
+Django's minimum server versions: MySQL 8.0.11 (Django 5.2, 6.0; "8" for 4.2),
+MariaDB 10.4 (Django 4.2), 10.5 (5.2), 10.6 (6.0).
+
+### Performance tests
+
+`tests/perf/` holds local performance tests, marked `perf` and deselected by
+default, so `pytest` alone never runs them. They need a database file or
+server (they skip on in-memory SQLite) and are not run in CI:
+
+```bash
+SEO_SUITE_TEST_DATABASE_URL="sqlite:///perf.sqlite3?journal_mode=wal" \
+    .venv/bin/python -m pytest -m perf tests/perf -q
+sh scripts/test-databases.sh mysql -- .venv/bin/python -m pytest -m perf tests/perf -q
+```
+
+`SEO_SUITE_PERF_SIZE` selects the data size: `small` (default), `large`, or a
+row count for every data set (`SEO_SUITE_PERF_SIZE=2000` for a quick smoke
+run). Data sets are seeded, so every run builds the same rows. The helpers are
+in `tests/perf/harness.py` (`time_rounds`, `count_queries`, `peak_memory`,
+`ResponsivenessProbe`) and `tests/perf/data.py` (standard sizes, `bulk_seed`
+and row generators); a run ends with a table of its measurements.
+
 ### Complexity limits
 
 Lint fails on a function in `seo_suite/` or `scripts/` that goes over any of these
