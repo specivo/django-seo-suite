@@ -984,3 +984,44 @@ class TestReviewRegressions:
                 1 / 0  # noqa: B018
             hit("/after")  # autocommit: flushes /a's pending count
         assert rows() == {"/a": 2, "/after": 1}
+
+
+# --- install changes nothing (definition of done item 19) -------------------------
+
+
+class TestInstallChangesNothing:
+    """While NOT_FOUND_LOG is off (the default) the log adds no query and writes nothing;
+    on or off, the 404 response itself is never altered."""
+
+    PATHS = ("/missing-a/", "/wp-login.php", "/static-ish", "/x?y=1")
+
+    @staticmethod
+    def snapshot(response):
+        headers = {key: value for key, value in response.headers.items() if key.lower() != "date"}
+        return response.status_code, headers, response.content
+
+    def test_off_by_default_no_query_no_row(self, client, django_assert_num_queries):
+        from seo_suite.conf import get_settings
+
+        assert get_settings()["NOT_FOUND_LOG"] is False
+        client.get("/warm-up")
+        for path in self.PATHS:
+            for method in (client.get, client.head):
+                with django_assert_num_queries(1) as captured:  # the redirect lookup of F01, nothing else
+                    assert method(path).status_code == 404
+                assert not any("notfoundpath" in query["sql"].lower() for query in captured.captured_queries)
+        assert NotFoundPath.objects.count() == 0
+
+    def test_404_response_is_identical_with_the_log_on_and_off(self, client):
+        off = [self.snapshot(client.get(path)) for path in self.PATHS]
+        notfound.reset()
+        with log_on():
+            on = [self.snapshot(client.get(path)) for path in self.PATHS]
+        assert on == off
+        assert NotFoundPath.objects.count() > 0  # the log did run
+
+    def test_404_response_is_identical_when_the_log_fails(self, client):
+        off = self.snapshot(client.get("/fails"))
+        with log_on(), mock.patch.object(notfound, "_increment", side_effect=DatabaseError("down")):
+            on = self.snapshot(client.get("/fails"))
+        assert on == off
