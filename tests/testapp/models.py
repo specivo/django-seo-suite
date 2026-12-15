@@ -246,3 +246,33 @@ class PurgeEventChild(PurgeEvent):
 
     class Meta:
         app_label = "testapp"
+
+
+# --- sitemaps -------------------------------------------------------------------
+
+
+class Article(models.Model):
+    """A plain model listed by the sitemap tests: ``updated_at`` is indexed, as the docs advise."""
+
+    title = models.CharField(max_length=200)
+    slug = models.SlugField(max_length=100)
+    updated_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        app_label = "testapp"
+
+    def get_absolute_url(self):
+        return f"/articles/{self.slug}/"
+
+
+class Event(models.Model):
+    """Listed with a ``DateField`` lastmod (``modified``) and an explicit non-key ordering."""
+
+    slug = models.SlugField(max_length=100)
+    modified = models.DateField(null=True, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+    def get_absolute_url(self):
+        return f"/events/{self.slug}/"

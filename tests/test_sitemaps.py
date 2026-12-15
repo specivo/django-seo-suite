@@ -62,6 +62,15 @@ class TestLastmod:
         assert sm.lastmod(item) is None
 
 
+class _LangItem(_Item):
+    """An item whose URL carries the active language, like an ``i18n_patterns`` URL."""
+
+    def get_absolute_url(self):
+        from django.utils import translation
+
+        return f"/{translation.get_language()}{self._url}"
+
+
 class TestI18nSitemapAlternates:
     def test_get_urls_emits_alternates_and_x_default(self):
         class _SM(SeoSitemap):
@@ -70,7 +79,7 @@ class TestI18nSitemapAlternates:
             x_default = True
 
             def items(self):
-                return [_Item("/about/")]
+                return [_LangItem("/about/")]
 
         site = types.SimpleNamespace(domain="example.com", name="example.com")
         urls = _SM().get_urls(site=site, protocol="https")
@@ -133,9 +142,15 @@ class TestResolvedLocation:
         SeoPath.objects.create(path="/listings/l/", canonical="/canon-path/")
         assert _locations(_sitemap(Listing.objects.all())) == ["https://example.com/canon-path/"]
 
-    def test_cross_domain_canonical_falls_back_to_default_location(self):
+    def test_cross_domain_canonical_left_out(self):
         item = _Item("/fallback/", canonical="https://other.example.org/x/")
-        assert _locations(_sitemap([item])) == ["https://example.com/fallback/"]
+        assert _locations(_sitemap([item])) == []
+
+    def test_cross_domain_canonical_kept_on_own_url_when_disabled(self):
+        # The 0.4.0 behaviour: the item's own URL, not the other host's.
+        item = _Item("/fallback/", canonical="https://other.example.org/x/")
+        sitemap = _sitemap([item], exclude_cross_host_canonical=False)
+        assert _locations(sitemap) == ["https://example.com/fallback/"]
 
     def test_same_domain_absolute_canonical_reduced_to_path(self):
         item = _Item("/fallback/", canonical="https://example.com/abs/?x=1")

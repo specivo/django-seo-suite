@@ -74,6 +74,10 @@ DEFAULTS: dict[str, Any] = {
     "PURGE_BATCH_SIZE": None,  # primary-key values per batch; None: 1,000 (500 on SQLite)
     "PURGE_SLEEP": None,  # seconds between batches; None: 0.05 (0.1 on SQLite)
     "PURGE_ADMIN_MAX_SECONDS": 5,  # how long one click of an admin purge action deletes
+    # --- sitemaps (see seo_suite/sitemaps/) ---
+    "SITEMAPS": {},  # {"section": "app.sitemaps.SectionSitemap"}; served by seo_suite.sitemaps.urls
+    "SITEMAP_EXCLUDE": [],  # path prefixes ("/search/") and globs ("/tag/*") left out of every SeoSitemap
+    "SITEMAP_CACHE_TTL": 0,  # seconds a rendered sitemap page is cached; 0 = render on every request
 }
 
 # Settings expressed as dotted import strings, resolved lazily to objects.
