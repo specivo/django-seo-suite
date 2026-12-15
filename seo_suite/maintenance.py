@@ -328,6 +328,9 @@ class PurgeTarget:
       (oldest by ``age_field`` first); the system checks read it too.
     - ``batch_size``: key values per batch for this table, instead of the default.
     - ``description``: one line for ``seo_purge --list``.
+    - ``after_purge``: a callable run after each purge of the target that was not a
+      dry run (``seo_purge`` and the admin actions), for what the rows pointed at
+      and a plain ``DELETE`` cannot remove, such as stored files. Its errors are logged.
     """
 
     name: str
@@ -337,10 +340,20 @@ class PurgeTarget:
     row_cap: Setting = None
     batch_size: int | None = None
     description: str = ""
+    after_purge: Callable[[], Any] | None = None
 
     def __post_init__(self):
         if self.batch_size is not None:
             _positive_int(self.batch_size, f"Purge target {self.name!r}: batch_size")
+
+    def run_after_purge(self) -> None:
+        """Call ``after_purge`` if set; an error is logged, never raised."""
+        if self.after_purge is None:
+            return
+        try:
+            self.after_purge()
+        except Exception:  # noqa: BLE001 - the rows are purged; cleaning up after them is best effort
+            logger.exception("seo_purge: the after-purge step of %s failed", self.name)
 
     def get_queryset(self) -> models.QuerySet:
         source = self.queryset

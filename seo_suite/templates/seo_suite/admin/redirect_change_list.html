@@ -1,0 +1,8 @@
+{% extends "admin/change_list.html" %}
+{% load i18n admin_urls %}
+{% block object-tools-items %}
+{{ block.super }}
+{% if can_import %}<li><a href="{% url opts|admin_urlname:'import' %}">{% translate 'Import' %}</a></li>{% endif %}
+<li><a href="{% url opts|admin_urlname:'export' %}?format=csv">{% translate 'Export CSV' %}</a></li>
+<li><a href="{% url opts|admin_urlname:'export' %}?format=jsonl">{% translate 'Export JSON Lines' %}</a></li>
+{% endblock %}

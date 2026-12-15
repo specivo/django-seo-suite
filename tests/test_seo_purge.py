@@ -114,8 +114,8 @@ class TestModes:
     def test_list(self, log_target, events_target):
         make_records(2, age_days=1)
         _, out, _ = run("--list")
-        # the 404 log's own target is registered when the redirects app is installed
-        assert [line for line in out.splitlines() if not line.startswith("notfound:")] == [
+        # the 404 log's and the imports' targets are registered when the redirects app is installed
+        assert [line for line in out.splitlines() if not line.startswith(("notfound:", "imports:"))] == [
             "events: 0 rows, retention off",
             "log: 2 rows, keep 30 days, row cap 1,000, test log",
         ]

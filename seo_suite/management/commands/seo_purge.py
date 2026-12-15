@@ -296,6 +296,8 @@ class Command(BaseCommand):
             raise CommandError(
                 f"{target.name}: the database refused a batch ({exc}). Rows deleted so far stay deleted."
             ) from exc
+        if not result.dry_run:
+            target.run_after_purge()
         if not result.done:
             self._set_exit(EXIT_WORK_LEFT)
         if result.batches == 0 and quiet_when_empty:
