@@ -88,11 +88,6 @@ def match_key(match_type: str, language: str, source: str) -> str:
     return make_key(match_type, language or "*", source)
 
 
-def site_scope(site_id: int | None) -> int:
-    """The non-null scope column value: 0 for all sites, otherwise the site id."""
-    return 0 if site_id is None else int(site_id)
-
-
 def normalise_language(language: str | None) -> str:
     """Language codes are compared lower-case with ``-`` (``en_US`` is ``en-us``); ``None`` and ``""`` mean all."""
     return (language or "").strip().lower().replace("_", "-")
