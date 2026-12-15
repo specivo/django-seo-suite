@@ -23,6 +23,106 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   v7.1.0, `upload-artifact` v7.0.2, `download-artifact` v8.0.2,
   `gh-action-pypi-publish` v1.14.3). A new lint step,
   `scripts/check-action-pins.sh`, fails CI on any unpinned `uses:`.
+- The row-selection score shared by both contrib providers is now
+  `seo_suite.contrib.base.rule_specificity(row, site_id, lang)`; the private
+  `PathProvider._specificity` / `ObjectProvider._specificity` and
+  `ObjectProvider._is_allowlisted` are gone (`seo_suite.cache.is_allowlisted`
+  replaces the latter).
+
+### Removed
+- The unused `seo_suite.providers.ProviderResult` dataclass. Nothing in the
+  package produced or consumed it; use `Provider.cacheable` instead.
+
+### Fixed
+- Cache generation counters (per object and for `robots.txt`) no longer expire
+  with the cache backend's default timeout. They are stored without a timeout
+  and seeded with the current time, so a counter recreated after eviction never
+  matches an old entry again. Before, an edit made after the counter expired
+  could keep serving the pre-edit metadata or `robots.txt` body for a full TTL.
+- Cache invalidation now runs when the surrounding transaction commits
+  (`transaction.on_commit`), for model saves/deletes, `seo_cache_invalidate`
+  and `RobotsTxt.activate()`. A concurrent request can no longer cache
+  pre-commit data under the new generation, and a rolled-back save
+  invalidates nothing.
+- Saving or deleting a `SeoObject` row invalidates the cached resolution of its
+  target; saving or deleting a `SeoPath` row invalidates all cached
+  resolutions (a global paths counter is part of every key). Projects with
+  their own concrete `AbstractSeoObject` / `AbstractSeoPath` subclass can wire
+  them with `connect_object_rule_invalidation(model)` /
+  `connect_path_rule_invalidation(model)`, exported from `seo_suite.extension`
+  together with `invalidate`, `invalidate_instance`, `invalidate_paths` and
+  `paths_generation`.
+- Only objects that can be invalidated are cached: `SeoModelMixin` instances
+  and models listed in `OBJECT_MODELS`. Saving or deleting an allowlisted
+  model's instance now invalidates its cached resolution; other objects are no
+  longer cached at all.
+- The resolution cache key now includes a short digest of the request's
+  scheme, host and path, so the canonical URL and `og:url` built from one host
+  are no longer served to another host sharing the site ID. New key shape:
+  `<prefix>:<site_id>:<language>:<app.model>:<pk>:v<gen>:p<paths gen>[:<view>][:<request digest>]`.
+  Existing cached entries simply stop matching after the upgrade.
+- `Provider.cacheable = False` now works: while such a provider is registered,
+  the resolver neither reads nor writes the resolution cache
+  (`BaseResolver.is_cacheable`).
+- `robots.txt` now appends the `ROBOTS_SITEMAP_URLS` lines to the
+  `ROBOTS_TXT_FALLBACK` body too, so a fresh install without any saved version
+  still announces its sitemaps.
+- `robots.txt` `Sitemap:` lines are built for every request and are no longer
+  part of the cached body. Before, with `ROBOTS_CACHE_TTL > 0`, every host
+  sharing a site ID got the host of the first request. Relative entries are now
+  made absolute like canonical URLs, so they follow `CANONICAL_DOMAIN` and
+  `FORCE_HTTPS_CANONICAL` (which defaults to `True`: a relative entry served
+  over plain HTTP now gets an `https://` URL). New body cache key:
+  `<prefix>:robots:body:<site_id>:v<gen>`; 0.3.0 entries stop matching.
+  `RobotsTxt.render_body()` returns the body without the `Sitemap:` lines;
+  `RobotsTxt.render(request)` is unchanged.
+- Publishing `robots.txt` versions is safe under concurrency. Adding a version
+  in the admin saves and publishes in one transaction; `RobotsTxt.activate()`
+  and new versions created inside a transaction lock the scope's rows first,
+  so two concurrent adds no longer get the same version number. An activation
+  that loses a race shows an admin error ("Another version was published at
+  the same time. Reload and try again.") instead of a server error; a version
+  added in that case is kept, unpublished, in the history.
+- `RobotsTxt.save(update_fields=["site_id"])` on an active row now updates its
+  `active_marker` too.
+- The admin index of a contrib app (`/admin/seo_suite_seopath/`,
+  `/admin/seo_suite_seoobject/`) no longer answers 404 for a user who has
+  permissions on that app's models but none on core models.
+- `seopath` and `seoobject` no longer accept two "all sites" rules (no site
+  set) for the same path and language, or the same object and language. The
+  existing unique constraints include the nullable `site_id`, and NULLs never
+  collide, so duplicates could be saved and the provider picked one of them
+  arbitrarily. New conditional constraints `seopath_unique_path_lang_all_sites`
+  and `seoobject_unique_object_lang_all_sites` cover the rows without a site.
+  The admin form reports the duplicate on every database. PostgreSQL and SQLite
+  also enforce it in the database; MySQL and MariaDB have no partial indexes,
+  so Django reports check warning `models.W036` there and only the form-level
+  validation (`full_clean()`) applies.
+- `seopath` rules match under a sub-path deployment. With a script prefix
+  (`SCRIPT_NAME="/app"`) a rule stored as the app-relative path (`/about/`)
+  now matches as well as one stored as the full path (`/app/about/`); when both
+  exist with the same site and language, the full-path rule wins.
+- `seoobject` no longer logs an exception on every request for an allowlisted
+  model with a UUID or string primary key. `SeoObject.object_id` stays an
+  integer column, so such objects simply get no rule (no query is made).
+- With `CACHE_TTL > 0`, the `seopath` lookup is cached, "no rule" included, so
+  a page no longer costs a `SeoPath` query on every request. Saving or deleting
+  a `SeoPath` row expires every cached lookup through the paths generation
+  counter. With `CACHE_TTL = 0` behaviour and query counts are unchanged.
+
+### Security
+- The `robots.txt` admin action "Roll back to the selected version" now
+  requires the `change_robotstxt` permission. Before, any staff user who could
+  open the changelist, including one with only the view permission, could put
+  an old version live.
+
+### Upgrade notes
+- Run `migrate` after upgrading. 0.4.0 adds migration `0002_unique_all_sites_rules`
+  to `seo_suite_seopath` and `seo_suite_seoobject`. If the database already holds
+  duplicate all-sites rules, the migration stops before changing anything and
+  lists them (path and language, or content type, object id and language).
+  Delete the surplus rows in the admin and run `migrate` again; nothing is
+  deleted automatically.
 
 ## [0.3.0] - 2026-06-12
 

@@ -131,3 +131,26 @@ def test_default_admin_site_groups_the_suite():
     assert {"RobotsTxt", "SeoPath"} <= object_names
     # The standalone contrib boxes are gone.
     assert not any(a["app_label"].startswith("seo_suite_") for a in app_list)
+
+
+@pytest.mark.django_db
+def test_contrib_app_index_for_user_without_core_permissions():
+    """A user with only seopath permissions gets the app index, not a 404."""
+    from django.apps import apps
+
+    if not apps.is_installed("seo_suite.contrib.seopath"):
+        pytest.skip("contrib apps not installed in this configuration")
+
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import Permission
+    from django.test import Client
+
+    user = get_user_model().objects.create_user("pathed", "p@example.com", "pw", is_staff=True)
+    user.user_permissions.set(Permission.objects.filter(content_type__app_label="seo_suite_seopath"))
+    client = Client()
+    client.force_login(user)
+
+    resp = client.get("/admin/seo_suite_seopath/")
+
+    assert resp.status_code == 200
+    assert b"seopath" in resp.content.lower()

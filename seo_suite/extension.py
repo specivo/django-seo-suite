@@ -19,6 +19,14 @@ import logging
 logger = logging.getLogger("seo_suite")
 
 # Re-export the registration surface so extensions can do a single import.
+from .cache import (  # noqa: E402,F401
+    connect_object_rule_invalidation,
+    connect_path_rule_invalidation,
+    invalidate,
+    invalidate_instance,
+    invalidate_paths,
+    paths_generation,
+)
 from .metadata import UNSET, HreflangAlt, SeoMetadata  # noqa: E402,F401
 from .providers import (  # noqa: E402,F401
     PRECEDENCE_GLOBAL,

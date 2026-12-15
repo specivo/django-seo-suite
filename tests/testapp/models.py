@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import models
 
 from seo_suite.providers.model_mixin import SeoModelFieldsMixin, SeoModelMixin
@@ -46,6 +48,26 @@ class MappedArticle(SeoModelMixin, models.Model):
 class Product(SeoModelFieldsMixin, models.Model):
     """Editable seo_* columns win; fall back to ``name`` convention."""
 
+    name = models.CharField(max_length=200)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class ExternalDocument(models.Model):
+    """A third-party-style model with a UUID primary key (no SEO mixin)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=200)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class ExternalCode(models.Model):
+    """A third-party-style model with a string primary key (no SEO mixin)."""
+
+    code = models.CharField(max_length=20, primary_key=True)
     name = models.CharField(max_length=200)
 
     class Meta:

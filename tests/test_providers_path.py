@@ -96,3 +96,192 @@ class TestProviderRegisteredAtStartup:
 
         names = [type(p).__name__ for p in provider_registry.get_all()]
         assert "PathProvider" in names
+
+
+class TestRuleEditsInvalidateCache:
+    CACHE_ON = {"CACHE_TTL": 300}
+
+    def test_saving_and_deleting_a_rule_changes_the_next_resolution(
+        self, SeoPath, django_capture_on_commit_callbacks
+    ):
+        from django.test import override_settings
+
+        from tests.testapp.models import Page
+
+        page = Page.objects.create(title="Page title", slug="served")
+        with override_settings(SEO_SUITE=self.CACHE_ON):
+            r = Resolver()
+            ctx = Context(object=page, path="/pages/served/", language="en")
+            assert r.resolve(ctx).meta_description is None
+
+            with django_capture_on_commit_callbacks(execute=True):
+                row = SeoPath.objects.create(path="/pages/served/", description="From path rule")
+            assert r.resolve(ctx).meta_description == "From path rule"
+
+            row.description = "Edited path rule"
+            with django_capture_on_commit_callbacks(execute=True):
+                row.save()
+            assert r.resolve(ctx).meta_description == "Edited path rule"
+
+            with django_capture_on_commit_callbacks(execute=True):
+                row.delete()
+            assert r.resolve(ctx).meta_description is None
+
+
+def _drop_all_sites_constraint():
+    """Drop the partial unique index inside the test transaction (rolled back afterwards).
+
+    Lets a test create the duplicate all-sites rows an installation upgraded
+    from 0.3.0 may hold.
+    """
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(f"DROP INDEX {connection.ops.quote_name('seopath_unique_path_lang_all_sites')}")
+
+
+class TestAllSitesUniqueness:
+    def test_duplicate_all_sites_rule_fails_full_clean(self, SeoPath):
+        from django.core.exceptions import ValidationError
+
+        SeoPath.objects.create(path="/a/", language="en")
+        with pytest.raises(ValidationError):
+            SeoPath(path="/a/", language="en").full_clean()
+
+    def test_duplicate_all_sites_rule_fails_in_the_database(self, SeoPath):
+        from django.db import IntegrityError, transaction
+
+        SeoPath.objects.create(path="/a/")
+        with pytest.raises(IntegrityError), transaction.atomic():
+            SeoPath.objects.create(path="/a/")
+
+    def test_other_language_or_a_site_is_still_accepted(self, SeoPath):
+        SeoPath.objects.create(path="/a/")
+        other_lang = SeoPath(path="/a/", language="en")
+        other_lang.full_clean()
+        other_lang.save()
+        with_site = SeoPath(path="/a/", site_id=3)
+        with_site.full_clean()
+        with_site.save()
+        assert SeoPath.objects.filter(path="/a/").count() == 3
+
+
+class TestMigrationDuplicateCheck:
+    @staticmethod
+    def _check():
+        import importlib
+
+        module = importlib.import_module("seo_suite.contrib.seopath.migrations.0002_unique_all_sites_rules")
+        return module.check_duplicate_all_sites_rules
+
+    @staticmethod
+    def _schema_editor():
+        from types import SimpleNamespace
+
+        from django.db import connection
+
+        return SimpleNamespace(connection=connection)
+
+    def test_clean_data_passes(self, SeoPath):
+        from django.apps import apps
+
+        SeoPath.objects.create(path="/a/")
+        SeoPath.objects.create(path="/a/", language="en")
+        SeoPath.objects.create(path="/a/", site_id=2)
+        assert self._check()(apps, self._schema_editor()) is None
+
+    def test_duplicates_stop_the_migration_with_a_list(self, SeoPath):
+        from django.apps import apps
+
+        _drop_all_sites_constraint()
+        SeoPath.objects.create(path="/dup/", language="en")
+        SeoPath.objects.create(path="/dup/", language="en")
+        SeoPath.objects.create(path="/single/")
+        with pytest.raises(RuntimeError) as excinfo:
+            self._check()(apps, self._schema_editor())
+        message = str(excinfo.value)
+        assert "path='/dup/' language='en': 2 rows" in message
+        assert "/single/" not in message
+        assert "run migrate again" in message
+        assert SeoPath.objects.filter(path="/dup/").count() == 2  # nothing deleted
+
+
+class TestScriptPrefix:
+    @staticmethod
+    def _request(rf):
+        return rf.get("/about/", SCRIPT_NAME="/app")
+
+    def test_request_has_the_prefix(self, rf):
+        request = self._request(rf)
+        assert request.path == "/app/about/"
+        assert request.path_info == "/about/"
+
+    def test_app_relative_rule_matches(self, SeoPath, provider, rf):
+        SeoPath.objects.create(path="/about/", title="Relative")
+        md = provider.provide(Context(request=self._request(rf), language="en"))
+        assert md is not None and md.title == "Relative"
+
+    def test_full_path_rule_matches_and_wins(self, SeoPath, provider, rf):
+        SeoPath.objects.create(path="/about/", title="Relative")
+        SeoPath.objects.create(path="/app/about/", title="Full")
+        md = provider.provide(Context(request=self._request(rf), language="en"))
+        assert md.title == "Full"
+
+    def test_site_and_language_still_decide_first(self, SeoPath, provider, rf):
+        SeoPath.objects.create(path="/app/about/", title="Full, all languages")
+        SeoPath.objects.create(path="/about/", title="Relative, English", language="en")
+        md = provider.provide(Context(request=self._request(rf), language="en"))
+        assert md.title == "Relative, English"
+
+    def test_resolver_uses_the_app_relative_rule(self, SeoPath, rf):
+        SeoPath.objects.create(path="/about/", title="Relative")
+        result = Resolver().resolve(Context(request=self._request(rf), language="en"))
+        assert result.title.startswith("Relative")
+
+
+def _seopath_queries(captured):
+    return [q for q in captured.captured_queries if "seo_suite_seopath_seopath" in q["sql"]]
+
+
+class TestPathLookupCache:
+    def test_cached_miss_runs_one_query(self, SeoPath, django_assert_num_queries, django_capture_on_commit_callbacks):
+        from django.db import connection
+        from django.test import override_settings
+        from django.test.utils import CaptureQueriesContext
+
+        with override_settings(SEO_SUITE={"CACHE_TTL": 300}):
+            r = Resolver()
+            ctx = {"path": "/no-rule/", "language": "en"}
+            with CaptureQueriesContext(connection) as first:
+                assert r.resolve(Context(**ctx)).meta_description is None
+            assert len(_seopath_queries(first)) == 1
+            with django_assert_num_queries(0):
+                assert r.resolve(Context(**ctx)).meta_description is None
+
+            with django_capture_on_commit_callbacks(execute=True):
+                SeoPath.objects.create(path="/no-rule/", description="Now there is a rule")
+            assert r.resolve(Context(**ctx)).meta_description == "Now there is a rule"
+            with django_assert_num_queries(0):
+                assert r.resolve(Context(**ctx)).meta_description == "Now there is a rule"
+
+    def test_cache_key_separates_site_language_and_paths(self, SeoPath):
+        from django.test import override_settings
+
+        SeoPath.objects.create(path="/k/", title="All")
+        SeoPath.objects.create(path="/k/", title="Site 4", site_id=4)
+        SeoPath.objects.create(path="/k/", title="Thai", language="th")
+        with override_settings(SEO_SUITE={"CACHE_TTL": 300}):
+            r = Resolver()
+            assert r.resolve(Context(path="/k/", language="en")).title.startswith("All")
+            assert r.resolve(Context(path="/k/", site_id=4, language="en")).title.startswith("Site 4")
+            assert r.resolve(Context(path="/k/", language="th")).title.startswith("Thai")
+            assert r.resolve(Context(path="/other/", language="en")).title is None
+
+    def test_without_cache_every_resolution_queries(self, SeoPath, django_assert_num_queries):
+        from django.test import override_settings
+
+        with override_settings(SEO_SUITE={"CACHE_TTL": 0}):
+            r = Resolver()
+            for _ in range(2):
+                with django_assert_num_queries(1):
+                    assert r.resolve(Context(path="/no-rule/", language="en")).meta_description is None

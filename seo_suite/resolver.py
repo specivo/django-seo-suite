@@ -47,7 +47,7 @@ class BaseResolver:
     def _cached_resolve(self, context: Context) -> FinalizedSeoMetadata:
         from .cache import cache_enabled, cache_get, cache_set, make_key
 
-        if not cache_enabled():
+        if not cache_enabled() or not self.is_cacheable(context):
             return self.compute(context)
         key = make_key(context)
         if key is None:
@@ -58,6 +58,10 @@ class BaseResolver:
         finalized = self.compute(context)
         cache_set(key, finalized)
         return finalized
+
+    def is_cacheable(self, context: Context) -> bool:
+        """``False`` when any registered provider declares ``cacheable = False``."""
+        return all(getattr(provider, "cacheable", True) for provider in provider_registry.get_all())
 
     def compute(self, context: Context) -> FinalizedSeoMetadata:
         layers = self.collect_layers(context)

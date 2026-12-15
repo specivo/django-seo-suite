@@ -142,14 +142,32 @@ class TestView:
 class TestCaching:
     CACHE = {"ROBOTS_CACHE_TTL": 300}
 
-    def test_activation_busts_cache(self):
+    def test_activation_busts_cache(self, django_capture_on_commit_callbacks):
         v1 = RobotsTxt.objects.create(content="User-agent: *\nDisallow: /v1")
         v1.activate()
         with override_settings(SEO_SUITE=self.CACHE):
             client = Client()
             assert b"/v1" in client.get("/robots.txt").content  # warms cache
-            v2 = RobotsTxt.objects.create(content="User-agent: *\nDisallow: /v2")
-            v2.activate()  # post_save + activate bust the per-site key
+            with django_capture_on_commit_callbacks(execute=True):
+                v2 = RobotsTxt.objects.create(content="User-agent: *\nDisallow: /v2")
+                v2.activate()  # post_save + activate bust the per-site key on commit
+            assert b"/v2" in client.get("/robots.txt").content
+
+    def test_counter_recreated_after_expiry_does_not_reuse_old_body(self, django_capture_on_commit_callbacks):
+        from django.core.cache import cache
+
+        from seo_suite import cache as cache_module
+
+        with django_capture_on_commit_callbacks(execute=True):
+            v1 = RobotsTxt.objects.create(content="User-agent: *\nDisallow: /v1")
+            v1.activate()
+        with override_settings(SEO_SUITE=self.CACHE):
+            client = Client()
+            assert b"/v1" in client.get("/robots.txt").content  # warms cache
+            cache.delete(cache_module._robots_gen_key())  # simulate expiry / eviction
+            with django_capture_on_commit_callbacks(execute=True):
+                v2 = RobotsTxt.objects.create(content="User-agent: *\nDisallow: /v2")
+                v2.activate()
             assert b"/v2" in client.get("/robots.txt").content
 
     def test_no_cache_reflects_db_each_request(self):
@@ -226,3 +244,240 @@ class TestAdmin:
         v1.refresh_from_db()
         v2.refresh_from_db()
         assert v1.is_active and not v2.is_active  # rolled back to v1
+
+
+@pytest.mark.django_db(transaction=True)
+class TestCacheInvalidationAfterCommit:
+    def test_activation_bumps_the_robots_counter_only_at_commit(self):
+        from django.db import transaction
+
+        from seo_suite import cache as cache_module
+
+        row = RobotsTxt.objects.create(content="User-agent: *")
+        with override_settings(SEO_SUITE={"ROBOTS_CACHE_TTL": 300}):
+            before = cache_module._robots_gen()
+            with transaction.atomic():
+                row.activate()
+                assert cache_module._robots_gen() == before
+            assert cache_module._robots_gen() != before
+
+
+# --- Rollback permission, Sitemap: lines, publishing races ---
+
+
+def _staff_user(username, *codenames):
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import Permission
+
+    user = get_user_model().objects.create_user(username, f"{username}@example.com", "pw", is_staff=True)
+    user.user_permissions.set(Permission.objects.filter(content_type__app_label="seo_suite", codename__in=codenames))
+    return user
+
+
+class TestRollbackPermission:
+    URL = "/admin/seo_suite/robotstxt/"
+
+    def _setup_versions(self):
+        old = RobotsTxt.objects.create(content="old")
+        old.activate()
+        new = RobotsTxt.objects.create(content="new")
+        new.activate()
+        return old, new
+
+    def _post_rollback(self, user, row):
+        client = Client()
+        client.force_login(user)
+        return client.post(self.URL, {"action": "activate_selected", "_selected_action": [row.pk]})
+
+    def test_view_only_user_cannot_roll_back(self):
+        old, new = self._setup_versions()
+        user = _staff_user("viewer", "view_robotstxt")
+
+        self._post_rollback(user, old)
+
+        new.refresh_from_db()
+        old.refresh_from_db()
+        assert new.is_active and not old.is_active
+
+    def test_view_only_user_is_not_offered_the_action(self):
+        self._setup_versions()
+        client = Client()
+        client.force_login(_staff_user("viewer", "view_robotstxt"))
+
+        resp = client.get(self.URL)
+
+        assert resp.status_code == 200
+        assert b"activate_selected" not in resp.content
+
+    def test_user_with_change_permission_can_roll_back(self):
+        old, new = self._setup_versions()
+        user = _staff_user("editor", "view_robotstxt", "change_robotstxt")
+
+        self._post_rollback(user, old)
+
+        new.refresh_from_db()
+        old.refresh_from_db()
+        assert old.is_active and not new.is_active
+
+
+class TestSitemapLines:
+    def test_fallback_gets_sitemap_lines_when_no_version_exists(self):
+        conf = {"ROBOTS_TXT_FALLBACK": "User-agent: *\nDisallow: /nope", "ROBOTS_SITEMAP_URLS": ["/sitemap.xml"]}
+        with override_settings(SEO_SUITE=conf, ALLOWED_HOSTS=["a.example"]):
+            body = Client().get("/robots.txt", HTTP_HOST="a.example").content.decode()
+
+        assert body == "User-agent: *\nDisallow: /nope\nSitemap: https://a.example/sitemap.xml\n"
+
+    def test_cached_body_does_not_carry_the_first_host(self):
+        RobotsTxt.objects.create(content="User-agent: *\nAllow: /").activate()
+        conf = {"ROBOTS_CACHE_TTL": 300, "ROBOTS_SITEMAP_URLS": ["/sitemap.xml"]}
+        with override_settings(SEO_SUITE=conf, ALLOWED_HOSTS=["a.example", "b.example"]):
+            client = Client()
+            first = client.get("/robots.txt", HTTP_HOST="a.example").content.decode()
+            second = client.get("/robots.txt", HTTP_HOST="b.example").content.decode()
+
+        assert "Sitemap: https://a.example/sitemap.xml" in first
+        assert "Sitemap: https://b.example/sitemap.xml" in second
+        assert "a.example" not in second
+
+    def test_cached_fallback_does_not_carry_the_first_host(self):
+        conf = {"ROBOTS_CACHE_TTL": 300, "ROBOTS_SITEMAP_URLS": ["/sitemap.xml"]}
+        with override_settings(SEO_SUITE=conf, ALLOWED_HOSTS=["a.example", "b.example"]):
+            client = Client()
+            client.get("/robots.txt", HTTP_HOST="a.example")
+            second = client.get("/robots.txt", HTTP_HOST="b.example").content.decode()
+
+        assert "Sitemap: https://b.example/sitemap.xml" in second
+        assert "a.example" not in second
+
+    def test_sitemap_line_uses_canonical_domain(self):
+        RobotsTxt.objects.create(content="User-agent: *").activate()
+        conf = {"CANONICAL_DOMAIN": "www.example.com", "ROBOTS_SITEMAP_URLS": ["/sitemap.xml"]}
+        with override_settings(SEO_SUITE=conf, ALLOWED_HOSTS=["internal.local"]):
+            body = Client().get("/robots.txt", HTTP_HOST="internal.local").content.decode()
+
+        assert "Sitemap: https://www.example.com/sitemap.xml" in body
+        assert "internal.local" not in body
+
+    def test_sitemap_line_follows_force_https_setting(self):
+        RobotsTxt.objects.create(content="User-agent: *").activate()
+        conf = {"FORCE_HTTPS_CANONICAL": False, "ROBOTS_SITEMAP_URLS": ["/sitemap.xml"]}
+        with override_settings(SEO_SUITE=conf):
+            body = Client().get("/robots.txt").content.decode()
+
+        assert "Sitemap: http://testserver/sitemap.xml" in body
+
+    def test_render_output_unchanged_for_existing_callers(self):
+        """Guards the render()/render_body() split: same output as 0.3.0."""
+        from django.test import RequestFactory
+
+        r = RobotsTxt.objects.create(content="User-agent: *\nAllow: /\n\n")
+        request = RequestFactory().get("/robots.txt", secure=True)
+        conf = {"ROBOTS_SITEMAP_URLS": ["https://cdn.example/sitemap.xml", "/sitemap-news.xml"]}
+        with override_settings(SEO_SUITE=conf):
+            out = r.render(request)
+
+        assert out == (
+            "User-agent: *\nAllow: /\n"
+            "Sitemap: https://cdn.example/sitemap.xml\n"
+            "Sitemap: https://testserver/sitemap-news.xml\n"
+        )
+
+    def test_render_without_sitemaps_is_the_body(self):
+        r = RobotsTxt.objects.create(content="User-agent: *\nAllow: /")
+        assert r.render() == r.render_body() == "User-agent: *\nAllow: /\n"
+
+
+class TestActiveMarkerFollowsSiteId:
+    def test_update_fields_site_id_refreshes_marker(self):
+        row = RobotsTxt.objects.create(content="x", site_id=1)
+        row.activate()
+        row.site_id = 2
+        row.save(update_fields=["site_id"])
+
+        row.refresh_from_db()
+        assert row.active_marker == "site:2"
+
+
+class TestPublishingRace:
+    """A lost activation race shows an admin error instead of a 500."""
+
+    def _client(self):
+        from django.contrib.auth import get_user_model
+
+        client = Client()
+        client.force_login(get_user_model().objects.create_superuser("admin", "admin@example.com", "pw"))
+        return client
+
+    def _lose_race(self, *args, **kwargs):
+        from django.db import IntegrityError
+
+        raise IntegrityError("seo_suite_robots_single_active_per_scope")
+
+    def test_add_view_shows_error(self, monkeypatch):
+        live = RobotsTxt.objects.create(content="live")
+        live.activate()
+        client = self._client()
+        monkeypatch.setattr(RobotsTxt, "activate", self._lose_race)
+
+        resp = client.post(
+            "/admin/seo_suite/robotstxt/add/",
+            {"label": "", "site_id": "", "content": "User-agent: *\nDisallow: /new", "note": ""},
+            follow=True,
+        )
+
+        assert resp.status_code == 200
+        assert "Another version was published at the same time" in resp.content.decode()
+        live.refresh_from_db()
+        assert live.is_active  # the previous version stays live
+        added = RobotsTxt.objects.exclude(pk=live.pk).get()
+        assert not added.is_active  # kept as an unpublished version
+
+    def test_rollback_action_shows_error(self, monkeypatch):
+        old = RobotsTxt.objects.create(content="old")
+        old.activate()
+        new = RobotsTxt.objects.create(content="new")
+        new.activate()
+        client = self._client()
+        monkeypatch.setattr(RobotsTxt, "activate", self._lose_race)
+
+        resp = client.post(
+            "/admin/seo_suite/robotstxt/",
+            {"action": "activate_selected", "_selected_action": [old.pk]},
+            follow=True,
+        )
+
+        assert resp.status_code == 200
+        body = resp.content.decode()
+        assert "Another version was published at the same time" in body
+        assert "Rolled back" not in body
+        new.refresh_from_db()
+        assert new.is_active
+
+
+class TestVersionLock:
+    def test_add_inside_transaction_locks_the_scope(self, monkeypatch):
+        """Inside a transaction, the next version is read after locking the scope's rows."""
+        calls = []
+        original = RobotsTxt._lock_scope.__func__
+
+        def spy(cls, site_id, using):
+            calls.append(site_id)
+            return original(cls, site_id, using)
+
+        monkeypatch.setattr(RobotsTxt, "_lock_scope", classmethod(spy))
+        RobotsTxt.objects.create(content="a", site_id=4)  # pytest-django wraps the test in a transaction
+        assert calls == [4]
+
+    def test_activate_locks_the_scope(self, monkeypatch):
+        row = RobotsTxt.objects.create(content="a", site_id=6)
+        calls = []
+        original = RobotsTxt._lock_scope.__func__
+
+        def spy(cls, site_id, using):
+            calls.append(site_id)
+            return original(cls, site_id, using)
+
+        monkeypatch.setattr(RobotsTxt, "_lock_scope", classmethod(spy))
+        row.activate()
+        assert calls == [6]

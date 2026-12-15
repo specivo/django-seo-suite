@@ -8,8 +8,12 @@ class SeoPathConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:
+        from seo_suite.cache import connect_path_rule_invalidation
         from seo_suite.providers.registry import provider_registry
 
+        from .models import SeoPath
         from .provider import PathProvider
 
         provider_registry.register(PathProvider(), name="seo_suite.contrib.seopath.PathProvider")
+        # A path cannot be mapped to objects: editing a rule expires every cached resolution.
+        connect_path_rule_invalidation(SeoPath)
