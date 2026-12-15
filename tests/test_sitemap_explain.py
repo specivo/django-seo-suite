@@ -508,7 +508,6 @@ class TestVerdicts:
         assert all("X-Amz" not in item["value"] for item in rules[0].detail["rejected"])
         assert "cdn.example.net" in rules[1].message
 
-    @needs_seopath
     def test_videos_only_when_the_section_opts_in(self, articles):
         from tests.testapp.models import ArticleVideo
 
@@ -525,6 +524,7 @@ class TestVerdicts:
         assert verdict(opted, "videos")[0].message == "videos: 1 entry emitted."
         assert verdict(other, "videos")[0].outcome == "info"
 
+    @needs_seopath
     def test_seopath_rows_without_an_item(self):
         from seo_suite.contrib.seopath.models import SeoPath
 
