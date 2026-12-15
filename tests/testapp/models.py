@@ -140,3 +140,25 @@ class PerfRecord(models.Model):
 
     class Meta:
         app_label = "testapp"
+
+
+# --- purging tables that grow (seo_suite.maintenance, seo_purge) ---
+
+
+class PurgeEvent(models.Model):
+    """A log row aged by a date (not datetime) field, for the purge helper's tests."""
+
+    day = models.DateField(db_index=True)
+    note = models.CharField(max_length=50, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class PurgeEventChild(PurgeEvent):
+    """Multi-table inheritance: a raw delete would leave its parent rows, so the purge refuses it."""
+
+    extra = models.CharField(max_length=50, blank=True)
+
+    class Meta:
+        app_label = "testapp"

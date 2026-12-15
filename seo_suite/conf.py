@@ -56,6 +56,10 @@ DEFAULTS: dict[str, Any] = {
     "JSONLD_SERIALIZER": "seo_suite.schema.default_serializer",
     # --- admin ---
     "ADMIN_GROUP_APPS": True,  # merge seo_suite* apps into one admin index section
+    # --- purging tables that grow (seo_purge, maintenance.delete_in_batches) ---
+    "PURGE_BATCH_SIZE": None,  # primary-key values per batch; None: 1,000 (500 on SQLite)
+    "PURGE_SLEEP": None,  # seconds between batches; None: 0.05 (0.1 on SQLite)
+    "PURGE_ADMIN_MAX_SECONDS": 5,  # how long one click of an admin purge action deletes
 }
 
 # Settings expressed as dotted import strings, resolved lazily to objects.
