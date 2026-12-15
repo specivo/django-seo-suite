@@ -1,7 +1,7 @@
 """Pages of a sitemap section: keyset boundaries and per-page ``lastmod``.
 
-A section whose ``items()`` is a queryset with no explicit ordering is listed by
-primary key. Its pages can then be cut by key instead of ``OFFSET``:
+A section whose ``items()`` is a queryset with no ordering at all (neither
+``order_by()`` nor ``Meta.ordering``) is listed by primary key. Its pages can then be cut by key instead of ``OFFSET``:
 
 * the index reads each page with one aggregate over the next ``per_page`` keys
   (``SELECT COUNT, MAX(pk), MAX(CASE lastmod) FROM (... WHERE pk > previous
@@ -13,7 +13,7 @@ primary key. Its pages can then be cut by key instead of ``OFFSET``:
   ``seo_sitemap build``) reads its rows with ``pk > a AND pk <= b``; without
   them it finds the page's first key with one key-only ``OFFSET`` probe.
 
-A queryset ordered by something else, a sliced, distinct or combined queryset,
+A queryset ordered by something else (``Meta.ordering`` included), a sliced, distinct or combined queryset,
 a model whose primary key is not a single integer (UUID, string, composite) and
 a plain list are paged by Django's ``Paginator`` and get the section's
 ``lastmod`` on every page.
@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from django.core.paginator import EmptyPage, PageNotAnInteger
-from django.db.models import Case, Count, F, Max, QuerySet, When
+from django.db.models import Case, Count, F, Max, Q, QuerySet, When
 
 from .lastmod import clean_lastmod, lastmod_cutoff
 
@@ -44,8 +44,9 @@ class SectionPages:
 def keyset_source(items) -> QuerySet | None:
     """``items`` ordered by primary key, or ``None`` when it cannot be paged by key.
 
-    An explicit ``order_by()`` other than the primary key opts out; a model's
-    ``Meta.ordering`` does not (sitemap order carries no meaning).
+    An explicit ``order_by()`` other than the primary key opts out, and so does a
+    model's ``Meta.ordering``: those sections keep the order 0.4.0 listed them in
+    (Django's paginator). ``order_by("pk")`` opts such a model in.
     """
     if not isinstance(items, QuerySet) or not _integer_pk(items.model):
         return None
@@ -57,6 +58,8 @@ def keyset_source(items) -> QuerySet | None:
         if len(query.order_by) != 1 or query.order_by[0] not in pk_names:
             return None
         return items
+    if query.default_ordering and items.model._meta.ordering:
+        return None
     return items.order_by("pk")
 
 
@@ -89,16 +92,24 @@ def _integer_pk(model) -> bool:
     return get_type is not None and get_type() in _INTEGER_PK_TYPES
 
 
-def scan_pages(source: QuerySet, per_page: int, lastmod_field: str | None) -> SectionPages:
-    """Boundaries and ``lastmod`` of every page of a keyed ``source``: one query per page."""
+def scan_pages(source: QuerySet, per_page: int, lastmod_field: str | None, *, cleanup: bool = True) -> SectionPages:
+    """Boundaries and ``lastmod`` of every page of a keyed ``source``: one query per page.
+
+    ``cleanup`` (``SeoSitemap.lastmod_cleanup``): future values are left out and
+    the page's value is cleaned. Without it a page's ``lastmod`` is its raw
+    maximum, or ``None`` when one of its rows has no value.
+    """
     aggregates = {"n": Count("pk"), "last": Max("pk")}
     now = None
-    if lastmod_field:
+    if lastmod_field and cleanup:
         cutoff, now = lastmod_cutoff(source.model, lastmod_field)
         output = source.model._meta.get_field(lastmod_field)
         aggregates["lm"] = Max(
             Case(When(**{f"{lastmod_field}__lte": cutoff}, then=F(lastmod_field)), output_field=output)
         )
+    elif lastmod_field:
+        aggregates["lm"] = Max(lastmod_field)
+        aggregates["missing"] = Count("pk", filter=Q(**{f"{lastmod_field}__isnull": True}))
     lasts: list = []
     lastmods: list = []
     while True:
@@ -107,12 +118,20 @@ def scan_pages(source: QuerySet, per_page: int, lastmod_field: str | None) -> Se
         if not row["n"]:
             break
         lasts.append(row["last"])
-        lastmods.append(clean_lastmod(row.get("lm"), now) if lastmod_field else None)
+        lastmods.append(_page_lastmod(row, lastmod_field, cleanup, now))
         if row["n"] < per_page:
             break
     if not lasts:
         return SectionPages(1, [None], [])
     return SectionPages(len(lasts), lastmods, lasts[:-1])
+
+
+def _page_lastmod(row: dict, lastmod_field: str | None, cleanup: bool, now):
+    if not lastmod_field:
+        return None
+    if cleanup:
+        return clean_lastmod(row.get("lm"), now)
+    return None if row.get("missing") else row.get("lm")
 
 
 def page_rows(source: QuerySet, per_page: int, number, bounds: list | None) -> list:

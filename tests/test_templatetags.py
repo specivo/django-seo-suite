@@ -43,7 +43,7 @@ class TestSeoHead:
         out = render("{% load seo_suite %}{% seo_head %}", {"seo": seo, "request": rf.get("/")})
         assert "<title>Home | Acme</title>" in out
         assert '<meta name="description" content="Welcome">' in out
-        assert '<meta name="robots" content="index, follow">' in out
+        assert '<meta name="robots" content="index,follow">' in out
         assert '<link rel="canonical" href="https://acme.test/">' in out
         assert '<meta property="og:type" content="website">' in out
         assert '<meta property="og:title" content="Home">' in out  # auto-populated
@@ -99,7 +99,7 @@ class TestMissingContextFallback:
         # No 'seo' in context; tag resolves via attach_seo(request).
         out = render("{% load seo_suite %}{% seo_meta %}", {"request": rf.get("/")})
         # default robots from settings_test DEFAULTS
-        assert '<meta name="robots" content="index, follow">' in out
+        assert '<meta name="robots" content="index,follow">' in out
 
 
 class TestTemplateOverride:

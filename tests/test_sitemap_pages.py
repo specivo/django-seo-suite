@@ -63,7 +63,30 @@ class TestPackage:
         from seo_suite.sitemaps.base import SeoSitemap as base
 
         assert imported is base
-        assert SeoSitemap.limit == 10_000
+
+    def test_page_size_is_djangos_by_default(self):
+        # As in 0.4.0, so the page URLs of a section don't move on upgrade.
+        assert SeoSitemap().limit == 50_000
+
+    def test_page_size_setting(self, settings):
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "SITEMAP_PAGE_SIZE": 10_000}
+        assert SeoSitemap().limit == 10_000
+        assert _sitemap(list, limit=7).limit == 7  # a subclass's own limit wins
+
+    def test_page_size_set_on_the_instance(self):
+        # 0.4.0 allowed self.limit = n (a plain class attribute then).
+        sitemap = SeoSitemap()
+        sitemap.limit = 25
+        assert sitemap.limit == 25
+        assert SeoSitemap().limit == 50_000
+
+    @pytest.mark.parametrize("value", [0, -1, 50_001, "10000", True, 1.5])
+    def test_bad_page_size_is_ignored_and_reported(self, settings, value):
+        from seo_suite.sitemaps.checks import check_sitemap_settings
+
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "SITEMAP_PAGE_SIZE": value}
+        assert SeoSitemap().limit == 50_000
+        assert [message.id for message in check_sitemap_settings()] == ["seo_suite.E048"]
 
     def test_works_with_django_views(self, rf):
         from django.contrib.sitemaps import views
@@ -102,7 +125,17 @@ class TestPaging:
         expected = [f"https://example.com/articles/{a.slug}/" for a in Article.objects.order_by("pk")]
         assert sum(pages, []) == expected
 
-    def test_meta_ordering_ignored_explicit_ordering_kept(self):
+    def test_meta_ordering_kept(self):
+        # A model's Meta.ordering keeps the 0.4.0 order (Django's paginator); order_by("pk") opts in.
+        from seo_suite.models import RobotsTxt
+        from seo_suite.sitemaps.paging import keyset_source
+
+        assert RobotsTxt._meta.ordering
+        assert keyset_source(RobotsTxt.objects.all()) is None
+        assert keyset_source(RobotsTxt.objects.order_by("pk")) is not None
+        assert keyset_source(RobotsTxt.objects.order_by()) is not None
+
+    def test_no_ordering_paged_by_key_explicit_ordering_kept(self):
         from seo_suite.sitemaps.paging import keyset_source
 
         assert keyset_source(Article.objects.all()) is not None
@@ -202,8 +235,11 @@ class TestPaging:
     def test_i18n_page_holds_limit_urls(self):
         _articles(7)
         sitemap = _sitemap(Article.objects.all, limit=6, i18n=True)
-        # 3 languages: 2 items (6 URLs) per page; same path in every language is listed once.
+        # 3 languages: 2 items (6 URLs) per page.
         assert sitemap.paginator.num_pages == 4
+        assert len(sitemap.get_urls(page=1, site=_SITE, protocol="https")) == 6
+        # The same path in every language: with location_cleanup it is listed once.
+        sitemap = _sitemap(Article.objects.all, limit=6, i18n=True, location_cleanup=True)
         assert len(sitemap.get_urls(page=1, site=_SITE, protocol="https")) == 2
 
     def test_section_of_exact_multiple(self):
@@ -279,14 +315,27 @@ class TestExclusion:
                 return SeoMetadata.partial(canonical_url=self.canonical)
 
         items = [_Item("/a/", "https://other.example.org/a/"), _Item("/b/", "https://EXAMPLE.com/b/")]
-        assert _locs(_sitemap(lambda: items)) == ["https://example.com/b/"]
+        sitemap = _sitemap(lambda: items, exclude_cross_host_canonical=True)
+        assert _locs(sitemap) == ["https://example.com/b/"]
+        # Off by default (0.4.0): listed at its own location.
+        assert _locs(_sitemap(lambda: items)) == ["https://example.com/a/", "https://example.com/b/"]
 
-    def test_duplicate_loc_listed_once(self):
+    def test_duplicate_loc_listed_once_with_location_cleanup(self):
         class _Item:
             def get_absolute_url(self):
                 return "/same/"
 
-        assert _locs(_sitemap(lambda: [_Item(), _Item()])) == ["https://example.com/same/"]
+        assert _locs(_sitemap(lambda: [_Item(), _Item()], location_cleanup=True)) == ["https://example.com/same/"]
+        # Off by default: listed twice, as 0.4.0 did.
+        assert _locs(_sitemap(lambda: [_Item(), _Item()])) == ["https://example.com/same/"] * 2
+
+    def test_non_ascii_canonical_encoded_with_location_cleanup(self):
+        item = types.SimpleNamespace(
+            get_absolute_url=lambda: "/x/",
+            get_seo_metadata=lambda context=None: SeoMetadata.partial(canonical_url="/café/"),
+        )
+        assert _locs(_sitemap(lambda: [item])) == ["https://example.com/café/"]
+        assert _locs(_sitemap(lambda: [item], location_cleanup=True)) == ["https://example.com/caf%C3%A9/"]
 
     def test_i18n_alternates_omit_left_out_language(self):
         from django.utils import translation
@@ -472,16 +521,52 @@ class TestLastmod:
     def test_get_latest_lastmod_is_one_query(self, django_assert_num_queries):
         when = datetime.datetime(2026, 3, 1, 12, 30, 15, 999, tzinfo=UTC)
         _articles(3, updated_at=when)
-        sitemap = _sitemap(Article.objects.all)
-        sitemap._seo_lastmod_field()
-        with django_assert_num_queries(1):
-            assert sitemap.get_latest_lastmod() == when.replace(microsecond=0)
+        for cleanup, expected in ((True, when.replace(microsecond=0)), (False, when)):
+            sitemap = _sitemap(Article.objects.all, lastmod_cleanup=cleanup)
+            sitemap._seo_lastmod_field()
+            with django_assert_num_queries(1):
+                assert sitemap.get_latest_lastmod() == expected
 
-    def test_latest_ignores_future_rows(self):
+    def test_latest_ignores_future_rows_with_cleanup(self):
         past = datetime.datetime(2026, 1, 1, tzinfo=UTC)
+        future = timezone.now() + datetime.timedelta(days=3)
         _articles(1, updated_at=past)
-        _articles(1, start=1, updated_at=timezone.now() + datetime.timedelta(days=3))
-        assert _sitemap(Article.objects.all).get_latest_lastmod() == past
+        _articles(1, start=1, updated_at=future)
+        assert _sitemap(Article.objects.all, lastmod_cleanup=True).get_latest_lastmod() == past
+        assert _sitemap(Article.objects.all).get_latest_lastmod() == future  # 0.4.0: as stored
+
+    def test_latest_needs_every_row_without_cleanup(self):
+        # Django's rule (and 0.4.0's): no section lastmod when an item has none.
+        _articles(1, updated_at=datetime.datetime(2026, 1, 1, tzinfo=UTC))
+        _articles(1, start=1, updated_at=None)
+        assert _sitemap(Article.objects.all).get_latest_lastmod() is None
+
+    def test_overridden_lastmod_gives_the_section_lastmod(self):
+        # 0.4.0 (Django): the maximum of lastmod(item), whatever the override reads.
+        early, late = datetime.datetime(2026, 1, 1, tzinfo=UTC), datetime.datetime(2026, 2, 1, tzinfo=UTC)
+        _articles(1, updated_at=late)
+        Page.objects.create(slug="p1", title="P1")
+        Page.objects.create(slug="p2", title="P2")
+        pages = _sitemap(Page.objects.all, lastmod=lambda self, item: early)
+        assert pages.get_latest_lastmod() == early
+        assert pages._seo_pages().lastmods == [early]
+        articles = _sitemap(Article.objects.all, lastmod=lambda self, item: early)
+        assert articles.get_latest_lastmod() == early  # not MAX(updated_at)
+
+    def test_lastmod_falls_back_through_the_names(self):
+        # 0.4.0 read the first set attribute among updated_at, modified, ...
+        value = datetime.datetime(2026, 1, 1, tzinfo=UTC)
+        item = types.SimpleNamespace(updated_at=None, modified=value)
+        assert SeoSitemap().lastmod(item) == value
+
+    @override_settings(USE_TZ=False)
+    def test_latest_of_raw_dates_and_naive_datetimes(self):
+        from seo_suite.sitemaps.lastmod import latest
+
+        late = datetime.datetime(2026, 1, 2, 3, 4)
+        assert latest([datetime.date(2026, 1, 1), late]) == late
+        assert latest([datetime.date(2026, 1, 1), datetime.datetime(2026, 1, 2, tzinfo=UTC)]) is not None
+        assert latest([datetime.date(2026, 1, 1), "2026-01-02"]) is None
 
     def test_no_field_means_no_lastmod(self, django_assert_num_queries):
         sitemap = _sitemap(Page.objects.all)
@@ -535,10 +620,13 @@ class TestLastmod:
         assert "<lastmod>2026-03-01T19:30:15+07:00</lastmod>" in body
         assert "xmlns:xhtml" not in body
 
-    def test_future_item_lastmod_left_out_of_url(self):
-        _articles(1, updated_at=timezone.now() + datetime.timedelta(days=1))
-        urls = _sitemap(Article.objects.all).get_urls(site=_SITE, protocol="https")
+    def test_future_item_lastmod_left_out_of_url_with_cleanup(self):
+        future = timezone.now() + datetime.timedelta(days=1)
+        _articles(1, updated_at=future)
+        urls = _sitemap(Article.objects.all, lastmod_cleanup=True).get_urls(site=_SITE, protocol="https")
         assert len(urls) == 1 and urls[0]["lastmod"] is None
+        urls = _sitemap(Article.objects.all).get_urls(site=_SITE, protocol="https")
+        assert urls[0]["lastmod"] == future  # off by default, as in 0.4.0
 
     def test_list_items_keep_attribute_lookup(self):
         when = datetime.datetime(2026, 1, 1, tzinfo=UTC)

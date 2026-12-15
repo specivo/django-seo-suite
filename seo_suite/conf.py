@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     # --- default (lowest precedence) metadata seed ---
     "DEFAULTS": {
         "title_suffix": "",
-        "robots": "index,follow",  # a string, a dict or a RobotsDirectives; written out normalised
+        "robots": "index,follow",  # a string (written as is), a dict or a RobotsDirectives
         "og": {"type": "website"},
         "twitter": {},
     },
@@ -80,7 +80,25 @@ DEFAULTS: dict[str, Any] = {
     "SITEMAP_CACHE_TTL": 0,  # seconds a rendered sitemap page is cached; 0 = render on every request
     # --- hidden sitemaps (see seo_suite/sitemaps/hidden.py) ---
     "SITEMAP_HIDDEN": {},  # {"secret_path": "<secret>", "sections": [...], ...}; {} = every section is public
+    # --- 404 log (seo_suite.contrib.redirects, see contrib/redirects/notfound.py) ---
+    "NOT_FOUND_LOG": False,  # True: count real 404s no redirect rule handled, one row per site and path
+    "NOT_FOUND_LOG_RETENTION_DAYS": 90,  # rows not seen for this many days are purged; 0 keeps them for ever
+    "NOT_FOUND_LOG_MAX_ROWS": 50_000,  # soft cap: new paths are dropped above it, known ones still count; 0 = none
+    "NOT_FOUND_LOG_IGNORE": None,  # regexes of paths not to log; None = DEFAULT_NOT_FOUND_IGNORE, [] = log all
+    "NOT_FOUND_LOG_PRUNE_IN_REQUEST": True,  # prune <= 500 old or over-cap rows at most once an hour per process
+    # --- upgrade safety: output 0.4.0 did not produce is opt-in ---
+    "ROBOTS_NORMALISE": False,  # True: robots strings are written normalised ("index,follow" -> "index, follow")
+    "SITEMAP_PAGE_SIZE": None,  # URLs per SeoSitemap page; None: Django's 50,000 (10,000 suits shared hosts)
 }
+
+# Paths the 404 log skips by default: scanner probes for software the site does
+# not run. Extend it in settings: ``DEFAULT_NOT_FOUND_IGNORE + [r"^/reset/"]``.
+# Matched with ``re.search`` against the normalised, percent-encoded path.
+DEFAULT_NOT_FOUND_IGNORE: list[str] = [
+    r"(?i)\.(?:php\d?|aspx?|jsp|cgi|env|ini|sql|bak|swp)(?:/|$)",
+    r"(?i)^/(?:wp-|wordpress|\.git|cgi-bin|phpmyadmin|xmlrpc)",
+    r"/\.",
+]
 
 # Settings expressed as dotted import strings, resolved lazily to objects.
 _IMPORT_STRINGS = {"RESOLVER_CLASS", "JSONLD_SERIALIZER", "SITE_ID_RESOLVER"}

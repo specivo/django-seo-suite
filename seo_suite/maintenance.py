@@ -324,7 +324,8 @@ class PurgeTarget:
       a callable returning days, a number, or ``None``. ``0`` or ``None`` keeps
       everything: ``seo_purge --retention`` skips the target.
     - ``row_cap``: the maximum number of rows the feature keeps, in the same
-      forms, or ``None``. Only the system check reads it.
+      forms, or ``None``. ``seo_purge <name> --over-cap`` trims the table to it
+      (oldest by ``age_field`` first); the system checks read it too.
     - ``batch_size``: key values per batch for this table, instead of the default.
     - ``description``: one line for ``seo_purge --list``.
     """
@@ -371,6 +372,27 @@ class PurgeTarget:
         if not isinstance(model_field, models.DateTimeField) and isinstance(model_field, models.DateField):
             cutoff = timezone.localdate(cutoff) if timezone.is_aware(cutoff) else cutoff.date()
         return self.get_queryset().filter(**{f"{self.age_field}__lt": cutoff})
+
+    def over_cap(self) -> models.QuerySet | None:
+        """The rows beyond the row cap, oldest by ``age_field``; ``None`` when the table is within it.
+
+        One read finds the newest row to drop (offset ``cap`` in ``-age, -pk``
+        order, through the age field's index); the rows at or before it in that
+        order are the excess. A row whose age moves during the purge is kept,
+        because the helper re-applies this condition in every batch.
+        """
+        if not self.age_field:
+            raise ValueError(f"Purge target {self.name!r} has no age field; it cannot be trimmed to its cap.")
+        cap = self.row_cap_value()
+        if not cap:
+            raise ValueError(f"Purge target {self.name!r} has no row cap.")
+        queryset = self.get_queryset()
+        found = list(queryset.order_by(f"-{self.age_field}", "-pk").values_list(self.age_field, "pk")[cap : cap + 1])
+        if not found:
+            return None
+        age, pk = found[0]
+        older = models.Q(**{f"{self.age_field}__lt": age})
+        return queryset.filter(older | models.Q(**{self.age_field: age, "pk__lte": pk}))
 
 
 def _setting_value(source: Setting) -> Any:
