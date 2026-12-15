@@ -25,6 +25,9 @@ SIZES: dict[str, tuple[int, int]] = {
     "pages": (10_000, 100_000),
     "import_rows": (10_000, 100_000),
     "bulk_edit": (5_000, 50_000),
+    # Adoption tools: records per side of seo_compare, paths of an in-process seo_snapshot.
+    "compare_records": (100_000, 1_000_000),
+    "snapshot_paths": (10_000, 100_000),
 }
 
 # The batch size every bulk write of the package uses (SQLite parameter limit,
