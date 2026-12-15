@@ -540,3 +540,31 @@ class TestBuild:
 class GallerySitemap(SeoSitemap):
     def items(self):
         return Gallery.objects.all()
+
+
+class TestSharedUrlRules:
+    """Rules added with video entries apply to images too (shared ``entry_url``/``is_signed_url``)."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://cdn.example.net/a.jpg?ks=djJ8MTIz",
+            "https://cdn.example.net/a.jpg?token=eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.c2ln",
+            "https://cdn.example.net/a.jpg?sig=abc&e=1",
+            "https://cdn.example.net/a.jpg?access_token=opaque",
+        ],
+    )
+    def test_new_signatures_drop_images(self, url):
+        assert _image_locs(_sitemap([_Item("a")], lambda item: [url, "/ok.jpg"])) == [["https://example.com/ok.jpg"]]
+
+    @pytest.mark.parametrize(
+        ("value", "written"),
+        [
+            ("https://bücher.example/a.jpg", "https://xn--bcher-kva.example/a.jpg"),
+            ("https://straße.de/a.jpg", None),
+            ("https://cdn.example.net:0/a.jpg", None),
+            ("https://good.example\\.evil.example/a.jpg", None),
+        ],
+    )
+    def test_hosts(self, value, written):
+        assert _image_locs(_sitemap([_Item("a")], lambda item: [value])) == [[written] if written else []]

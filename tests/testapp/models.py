@@ -371,3 +371,35 @@ class Gallery(models.Model):
 
     def get_absolute_url(self):
         return f"/galleries/{self.slug}/"
+
+
+# --- sitemap videos -------------------------------------------------------------
+
+
+class ArticleVideo(models.Model):
+    """A video row of an ``Article``: read through ``entry_prefetch_related = ("videos",)``."""
+
+    article = models.ForeignKey(Article, on_delete=models.CASCADE, related_name="videos")
+    title = models.CharField(max_length=200)
+    description = models.TextField()
+    thumbnail = models.FileField(upload_to="thumbs/", max_length=500)
+    file = models.FileField(upload_to="videos/", max_length=500, blank=True)
+    player_url = models.CharField(max_length=500, blank=True)
+    duration = models.PositiveIntegerField(null=True, blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+    def sitemap_video(self):
+        from seo_suite.sitemaps import SitemapVideo
+
+        return SitemapVideo(
+            thumbnail_loc=self.thumbnail,
+            title=self.title,
+            description=self.description,
+            content_loc=self.file,
+            player_loc=self.player_url,
+            duration=self.duration,
+            publication_date=self.published_at,
+        )
