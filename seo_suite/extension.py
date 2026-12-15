@@ -1,25 +1,41 @@
-"""Extension discovery + the public registration API re-exports.
+"""The public extension surface: every name an extension needs, plus discovery.
 
-Extension packages register their providers/renderers/schema-profiles either:
+Import everything from here::
+
+    from seo_suite.extension import Provider, SeoMetadata, provider_registry, Resolver
+
+Names in ``__all__`` are public and governed by SemVer; the internal module
+paths they come from are not. Model base classes (``SeoColumnsMixin``,
+``AbstractSeoColumns``, ``AbstractSeoPath``, ``AbstractSeoObject``) are loaded
+lazily on first attribute access, because model classes can only be imported
+once the app registry is ready. Import them inside your ``models.py`` (or any
+code that runs after ``django.setup()``), not at settings-import time.
+``AbstractSeoObject`` additionally requires ``django.contrib.contenttypes``.
+
+Extensions register their providers, renderers and schema profiles either:
 
 * from a top-level ``seo_extensions.py`` module in any installed app
   (imported here via ``autodiscover_modules``), or
-* by publishing an entry point in the ``seo_suite.extensions`` group whose value
-  is an import path to a module (or a zero-arg callable) that performs the
-  registration.
+* by publishing an entry point in the ``seo_suite.extensions`` group. The entry
+  point's target must be a module (importing it performs the registration) or a
+  zero-argument function (it is called once). A class is not a valid target: it
+  is skipped with a warning and never instantiated.
 
 Both paths are idempotent; registration keyed by dotted name tolerates being
-run twice.
+run twice. Exceptions raised while discovering are logged, never propagated.
 """
 
 from __future__ import annotations
 
+import inspect
 import logging
+from importlib import import_module
+from typing import TYPE_CHECKING
 
 logger = logging.getLogger("seo_suite")
 
 # Re-export the registration surface so extensions can do a single import.
-from .cache import (  # noqa: E402,F401
+from .cache import (  # noqa: E402
     connect_object_rule_invalidation,
     connect_path_rule_invalidation,
     invalidate,
@@ -27,8 +43,8 @@ from .cache import (  # noqa: E402,F401
     invalidate_paths,
     paths_generation,
 )
-from .metadata import UNSET, HreflangAlt, SeoMetadata  # noqa: E402,F401
-from .providers import (  # noqa: E402,F401
+from .metadata import UNSET, FinalizedSeoMetadata, HreflangAlt, SeoMetadata  # noqa: E402
+from .providers import (  # noqa: E402
     PRECEDENCE_GLOBAL,
     PRECEDENCE_OBJECT,
     PRECEDENCE_PATH,
@@ -37,17 +53,93 @@ from .providers import (  # noqa: E402,F401
     Context,
     Provider,
 )
-from .providers.registry import provider_registry, renderer_registry  # noqa: E402,F401
-from .signals import (  # noqa: E402,F401
+from .providers.registry import provider_registry, renderer_registry  # noqa: E402
+from .resolver import BaseResolver, Resolver, get_resolver  # noqa: E402
+from .schema.registry import SchemaProfile, build_profiles, schema_registry  # noqa: E402
+from .signals import (  # noqa: E402
     seo_cache_invalidate,
     seo_head_rendering,
     seo_metadata_resolved,
 )
 
+if TYPE_CHECKING:  # static view of the lazy names below
+    from .contrib.base import AbstractSeoColumns
+    from .contrib.seoobject.abstract import AbstractSeoObject
+    from .contrib.seopath.abstract import AbstractSeoPath
+    from .providers.model_mixin import SeoColumnsMixin
+
+# Model base classes, resolved on first access (PEP 562): name -> (module, attribute).
+_LAZY = {
+    "SeoColumnsMixin": ("seo_suite.providers.model_mixin", "SeoColumnsMixin"),
+    "AbstractSeoColumns": ("seo_suite.contrib.base", "AbstractSeoColumns"),
+    "AbstractSeoPath": ("seo_suite.contrib.seopath.abstract", "AbstractSeoPath"),
+    "AbstractSeoObject": ("seo_suite.contrib.seoobject.abstract", "AbstractSeoObject"),
+}
+
+__all__ = [
+    # metadata
+    "UNSET",
+    "HreflangAlt",
+    "SeoMetadata",
+    "FinalizedSeoMetadata",
+    # precedence + providers
+    "PRECEDENCE_GLOBAL",
+    "PRECEDENCE_SITE",
+    "PRECEDENCE_PATH",
+    "PRECEDENCE_OBJECT",
+    "PRECEDENCE_VIEW",
+    "Context",
+    "Provider",
+    "provider_registry",
+    "renderer_registry",
+    # resolver
+    "BaseResolver",
+    "Resolver",
+    "get_resolver",
+    # schema
+    "SchemaProfile",
+    "schema_registry",
+    "build_profiles",
+    # cache invalidation
+    "connect_object_rule_invalidation",
+    "connect_path_rule_invalidation",
+    "invalidate",
+    "invalidate_instance",
+    "invalidate_paths",
+    "paths_generation",
+    # signals
+    "seo_metadata_resolved",
+    "seo_cache_invalidate",
+    "seo_head_rendering",
+    # model base classes (lazy)
+    "SeoColumnsMixin",
+    "AbstractSeoColumns",
+    "AbstractSeoPath",
+    "AbstractSeoObject",
+    # discovery
+    "autodiscover_extensions",
+]
+
+
+def __getattr__(name: str):
+    try:
+        module_path, attr = _LAZY[name]
+    except KeyError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+    value = getattr(import_module(module_path), attr)
+    globals()[name] = value  # cache: later lookups skip __getattr__
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
+
+
 _discovered = False
 
 
 def autodiscover_extensions(force: bool = False) -> None:
+    """Import every app's ``seo_extensions`` module and load the entry points (once)."""
     global _discovered
     if _discovered and not force:
         return
@@ -77,9 +169,18 @@ def _load_entry_points() -> None:
         eps = entry_points().get("seo_suite.extensions", [])
 
     for ep in eps:
+        name = getattr(ep, "name", ep)
         try:
             obj = ep.load()
+            if inspect.isclass(obj):
+                logger.warning(
+                    "seo_suite extension entry point %r targets a class (%r); expected a module or a "
+                    "zero-argument function. Skipped.",
+                    name,
+                    obj,
+                )
+                continue
             if callable(obj):
                 obj()
         except Exception:  # noqa: BLE001
-            logger.exception("Error loading seo_suite extension entry point %r", getattr(ep, "name", ep))
+            logger.exception("Error loading seo_suite extension entry point %r", name)

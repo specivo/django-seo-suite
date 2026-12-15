@@ -1,4 +1,4 @@
-"""Stand-in for what a paid extension package ships.
+"""Stand-in for what a third-party extension package ships.
 
 Exercises every public extension point through the single ``seo_suite.extension``
 import surface, proving an extension can hook in via the ``seo_extensions.py``
@@ -9,12 +9,13 @@ from seo_suite.extension import (
     PRECEDENCE_OBJECT,
     PRECEDENCE_PATH,
     Provider,
+    SchemaProfile,
     SeoMetadata,
     provider_registry,
     renderer_registry,
+    schema_registry,
     seo_metadata_resolved,
 )
-from seo_suite.schema.registry import SchemaProfile, schema_registry
 
 # Record side effects so tests can assert the hooks ran.
 EVENTS = {"resolved": 0}

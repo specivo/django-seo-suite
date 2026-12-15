@@ -7,8 +7,6 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
-- Official support for Python 3.14 (with Django 5.2.8+ and Django 6.0).
-
 ### Changed
 - CI now also runs the suite against PostgreSQL 17, checks that migrations are
   up to date, and fails on deprecation warnings on the newest Python/Django
@@ -28,6 +26,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `PathProvider._specificity` / `ObjectProvider._specificity` and
   `ObjectProvider._is_allowlisted` are gone (`seo_suite.cache.is_allowlisted`
   replaces the latter).
+- `FinalizedSeoMetadata` is no longer frozen, so `seo_metadata_resolved`
+  receivers can set fields such as `metadata.title` (as documented). The change
+  never reaches the resolution cache. `SeoMetadata` stays frozen.
+- `seo_metadata_resolved` and `seo_head_rendering` are dispatched with
+  `send_robust`: a raising receiver is logged on the `seo_suite` logger at ERROR
+  level and the page still renders. A raising head renderer is now logged too
+  (it was skipped silently).
 
 ### Removed
 - The unused `seo_suite.providers.ProviderResult` dataclass. Nothing in the
@@ -109,6 +114,24 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a page no longer costs a `SeoPath` query on every request. Saving or deleting
   a `SeoPath` row expires every cached lookup through the paths generation
   counter. With `CACHE_TTL = 0` behaviour and query counts are unchanged.
+- `DEFAULT_SCHEMA_PROFILES` now takes effect (it was documented but never read):
+  the listed profiles are built at the global defaults layer (priority 10) and
+  appear on every page next to per-model and per-view JSON-LD. A key that the
+  page's object (`SEO_SCHEMA_PROFILES`) or view (`seo_schema_profiles`) already
+  lists is skipped, so the block is not emitted twice. **Projects that set this
+  setting will see new JSON-LD blocks after upgrading.**
+- `get_resolver()` rebuilds its instance when `RESOLVER_CLASS` changes from a
+  subclass back to its base class.
+- A custom `JSONLD_SERIALIZER` that returns a plain `str` is no longer
+  HTML-escaped into `&quot;` inside the `<script>` element; `<`, `>` and `&` are
+  escaped to `\u` forms and the result marked safe, as with the default.
+- `get_schema_data` / `get_schema_image` hooks: the arity is decided from the
+  signature instead of retrying on `TypeError`, so a `TypeError` raised inside a
+  two-argument hook no longer calls it a second time. Hook errors are logged.
+- An entry point in `seo_suite.extensions` that names a class is skipped with a
+  warning instead of being instantiated.
+- Docstrings: renderers and `seo_head_rendering` receivers get `request`, not
+  `context`; `seo_metadata_resolved` kwargs are listed correctly.
 
 ### Security
 - The `robots.txt` admin action "Roll back to the selected version" now

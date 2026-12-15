@@ -1,10 +1,11 @@
 from django.apps import AppConfig
+from django.utils.translation import gettext_lazy as _
 
 
 class SeoObjectConfig(AppConfig):
     name = "seo_suite.contrib.seoobject"
     label = "seo_suite_seoobject"
-    verbose_name = "SEO Suite — Object rules"
+    verbose_name = _("SEO Suite — Object rules")
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:

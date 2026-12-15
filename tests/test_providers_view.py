@@ -69,6 +69,24 @@ class TestListViewPagination:
         view.request = rf.get("/pages/?page=3")
         assert view.get_seo_title() == "All Pages – Page 3"
 
+    def test_page_suffix_is_translatable(self, monkeypatch):
+        from django.utils import translation
+
+        from seo_suite.providers import view_mixin
+
+        seen = []
+
+        def fake_gettext(message):
+            seen.append(message)
+            return "%(title)s (стр. %(page)s)"
+
+        monkeypatch.setattr(view_mixin, "gettext", fake_gettext)
+        view = PageListView()
+        view.request = rf.get("/pages/?page=3")
+        with translation.override("ru"):
+            assert view.get_seo_title() == "All Pages (стр. 3)"
+        assert seen == ["%(title)s – Page %(page)s"]
+
     @override_settings(SEO_SUITE={"LIST_CANONICAL_INCLUDES_PAGE": False})
     def test_canonical_excludes_page_when_configured(self):
         view = PageListView()

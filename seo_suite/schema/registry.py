@@ -1,7 +1,7 @@
 """Schema-profile ABC + registry.
 
 A ``SchemaProfile`` turns an object + context into one JSON-LD dict. Profiles are
-referenced by key (e.g. ``"Article"``, ``"pro:Product"``); a model/view enables
+referenced by key (e.g. ``"Article"``, ``"shop:Product"``); a model/view enables
 them via ``SEO_SCHEMA_PROFILES`` / ``seo_schema_profiles``.
 """
 

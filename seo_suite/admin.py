@@ -11,10 +11,12 @@ from __future__ import annotations
 
 from django.contrib import admin, messages
 from django.db import IntegrityError, router, transaction
+from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
 
 from .models import RobotsTxt
 
-RACE_MESSAGE = "Another version was published at the same time. Reload and try again."
+RACE_MESSAGE = _("Another version was published at the same time. Reload and try again.")
 
 
 @admin.register(RobotsTxt)
@@ -30,18 +32,18 @@ class RobotsTxtAdmin(admin.ModelAdmin):
 
     def get_fieldsets(self, request, obj=None):
         if obj is None:
-            description = (
+            description = _(
                 "Saving publishes this immediately as the live robots.txt; "
                 "the current version is kept as history."
             )
         else:
-            description = (
+            description = _(
                 "Past versions are read-only. To change robots.txt, add a new "
                 "version. Use the Activate action to roll back."
             )
         return (
             (None, {"fields": ("label", "site_id", "content", "note"), "description": description}),
-            ("Status", {"fields": self._status_fields}),
+            (_("Status"), {"fields": self._status_fields}),
         )
 
     def get_readonly_fields(self, request, obj=None):
@@ -70,21 +72,23 @@ class RobotsTxtAdmin(admin.ModelAdmin):
         if published:
             self.message_user(
                 request,
-                f"Published robots.txt v{obj.version} for {self._scope(obj)}.",
+                gettext("Published robots.txt v%(version)s for %(scope)s.")
+                % {"version": obj.version, "scope": self._scope(obj)},
                 level=messages.SUCCESS,
             )
 
-    @admin.action(description="Roll back to the selected version (re-publish it)", permissions=["change"])
+    @admin.action(description=_("Roll back to the selected version (re-publish it)"), permissions=["change"])
     def activate_selected(self, request, queryset):
         if queryset.count() != 1:
-            self.message_user(request, "Select exactly one version to activate.", level=messages.ERROR)
+            self.message_user(request, gettext("Select exactly one version to activate."), level=messages.ERROR)
             return
         obj = queryset.first()
         if not self._activate(request, obj, request.user.get_username()):
             return
         self.message_user(
             request,
-            f"Rolled back: robots.txt v{obj.version} is now live for {self._scope(obj)}.",
+            gettext("Rolled back: robots.txt v%(version)s is now live for %(scope)s.")
+            % {"version": obj.version, "scope": self._scope(obj)},
             level=messages.SUCCESS,
         )
 
@@ -104,4 +108,6 @@ class RobotsTxtAdmin(admin.ModelAdmin):
 
     @staticmethod
     def _scope(obj) -> str:
-        return f"site {obj.site_id}" if obj.site_id is not None else "all sites"
+        if obj.site_id is not None:
+            return gettext("site %(id)s") % {"id": obj.site_id}
+        return gettext("all sites")

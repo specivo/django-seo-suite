@@ -210,9 +210,15 @@ def _merge_accumulate(lo: Any, hi: Any) -> Any:
     return combined
 
 
-@dataclass(frozen=True)
+@dataclass
 class FinalizedSeoMetadata:
-    """Render-ready metadata: no UNSET, derived fields filled. What templates see."""
+    """Render-ready metadata: no UNSET, derived fields filled. What templates see.
+
+    Unlike :class:`SeoMetadata` this object is mutable, so receivers of
+    ``seo_metadata_resolved`` can adjust it per request (for example
+    ``metadata.title = ...``). That is safe for the resolution cache: the signal
+    fires after the cache step, and cache backends hand back a fresh copy.
+    """
 
     title: Any
     title_suffix: str
