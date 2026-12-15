@@ -355,3 +355,22 @@ class TestSnapshotLeavesRedirectData:
         redirect.refresh_from_db()
         assert redirect.hits == 0 and hits._pending == {}
         hits.reset()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_404s_are_not_logged(self, tmp_path, settings):
+        """The 404 log skips the snapshot's requests: nothing written, nothing remembered for later."""
+        from seo_suite.contrib.redirects import notfound
+        from seo_suite.contrib.redirects.models import NotFoundPath
+
+        notfound.reset()
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "NOT_FOUND_LOG": True}
+        urls = tmp_path / "urls.txt"
+        urls.write_text("/no-such-page/\n/another-missing/\n", encoding="utf-8")
+        out = tmp_path / "s.jsonl"
+        with override_settings(ROOT_URLCONF="tests.adoption_urls", ALLOWED_HOSTS=[HOST]):
+            call_command("seo_snapshot", "--urls", str(urls), "--output", str(out), stdout=io.StringIO(),
+                         stderr=io.StringIO())  # fmt: skip
+        assert [json.loads(line)["status"] for line in out.read_text().splitlines()[1:3]] == [404, 404]
+        assert not NotFoundPath.objects.exists()
+        assert not notfound._state.memo and not notfound._state.pending_keys
+        notfound.reset()
