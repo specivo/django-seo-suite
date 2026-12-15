@@ -1,6 +1,6 @@
 """JSON-LD serialization + the schema-profile registry.
 
-The free profile *library* lives in :mod:`seo_suite.schema.profiles` and is
+The built-in profile *library* lives in :mod:`seo_suite.schema.profiles` and is
 registered on import. Extensions register additional (namespaced) profiles,
 e.g. ``shop:Product``.
 """
@@ -67,5 +67,5 @@ def render_jsonld_blocks(jsonld_list) -> list[SafeString]:
     return blocks
 
 
-# Register the free profile library.
+# Register the built-in profile library.
 from . import profiles as _profiles  # noqa: E402,F401

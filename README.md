@@ -13,8 +13,8 @@ alternates, JSON-LD schema and Open Graph / Twitter cards — across models,
 class-based views (including listing and model-less views), and even third-party
 models you can't edit.
 
-- **No required apps.** The core ships a **single migration** (the versioned
-  `robots.txt` table) and works without `django.contrib.sites` (detected at runtime).
+- **No required apps.** The core ships a **single table** (the versioned
+  `robots.txt` history) and works without `django.contrib.sites` (detected at runtime).
 - **One dependency:** Django (4.2+). Python 3.10+.
 - **Multi-provider resolver.** Metadata is merged from several sources by a clear
   precedence, then rendered by template tags.
@@ -46,7 +46,7 @@ TEMPLATES = [{
 }]
 ```
 
-Then run migrations (the core app ships one migration for the `robots.txt` table):
+Then run migrations (the core app's migrations create the `robots.txt` table):
 
 ```bash
 python manage.py migrate
@@ -132,9 +132,13 @@ class FaqPage(SeoModelMixin, models.Model):
         return [{"question": "…", "answer": "…"}]
 ```
 
-Free profiles: `WebPage`, `WebSite`, `Organization`, `Person`, `BreadcrumbList`,
+Built-in profiles: `WebPage`, `WebSite`, `Organization`, `Person`, `BreadcrumbList`,
 `Article`, `FAQPage`, `Product`. An object can supply or override fields via
-`get_schema_data(key, context)`.
+`get_schema_data(key, context)`. Google stopped showing FAQ rich results on
+7 May 2026; `FAQPage` remains valid Schema.org output.
+
+Meta keywords is a legacy field that Google ignores, and the `noarchive` robots
+directive has no effect in Google. Both are still rendered when you set them.
 
 ## Sitemaps & hreflang
 
@@ -149,8 +153,12 @@ class ArticleSitemap(SeoSitemap):
         return Article.objects.all()
 ```
 
-`SeoSitemap` sets each `<loc>` to the page's resolved canonical, so the sitemap
-URL always matches `rel="canonical"`. For on-page alternates,
+`SeoSitemap` sets each `<loc>` to the item's resolved canonical, so the sitemap
+URL matches `rel="canonical"`, and leaves out items whose `robots` says `noindex`
+(`exclude_noindex = False` keeps them). Two exceptions: a canonical set only on a
+view does not reach the sitemap, and a canonical on another host is replaced by
+the item's own URL. On a multi-site project each site's sitemap uses that site's
+rules. For on-page alternates,
 `seo_suite.hreflang.build_hreflang_alternates(path, request)` produces the same
 `LANGUAGES`-driven set the sitemap uses.
 
@@ -170,7 +178,8 @@ urlpatterns = [
 Then manage versions in the Django admin. Adding a version (the form is pre-filled
 with the current live content) **publishes it on save**; the version it replaces is
 kept as a read-only history row. To roll back, run the **"Roll back"** action on an
-earlier version. Exactly one version is live per site, enforced at the database
+earlier version (it needs the change permission). Exactly one version is live per
+site, and version numbers are unique per site, both enforced at the database
 level. Every version records `created_at`, `activated_at`, and the author, so the
 admin changelist is a timeline you can line up against your analytics. When no
 version is active, the view serves `SEO_SUITE["ROBOTS_TXT_FALLBACK"]`;
@@ -184,12 +193,16 @@ version is active, the view serves `SEO_SUITE["ROBOTS_TXT_FALLBACK"]`;
 | `SITE_ID_RESOLVER` | `None` | custom current-site callable |
 | `DEFAULTS` | `{robots, og.type, ...}` | global metadata seed |
 | `SITE_DEFAULTS` | `{}` | per-site metadata seed |
-| `CANONICAL_DOMAIN` / `FORCE_HTTPS_CANONICAL` | `None` / `True` | canonical absolutization |
+| `CANONICAL_DOMAIN` / `FORCE_HTTPS_CANONICAL` | `None` / `True` | host and scheme of every absolute URL (canonical, social images, JSON-LD, hreflang, `Sitemap:` lines) |
 | `LIST_CANONICAL_INCLUDES_PAGE` | `True` | paginated-list canonical policy |
 | `HREFLANG_X_DEFAULT` | `True` | emit `x-default` |
-| `CACHE_TTL` | `0` | cache resolved payload (0 = off) |
+| `CACHE_TTL` | `0` | cache resolved metadata of `SeoModelMixin` and `OBJECT_MODELS` objects (0 = off) |
+| `CACHE_BACKEND` | `"default"` | Django cache alias |
+| `CACHE_KEY_PREFIX` | `"seosuite:v1"` | prefix of every cache key |
 | `OBJECT_MODELS` | `[]` | allowlist `"app.model"` for `seoobject` |
 | `DEFAULT_SCHEMA_PROFILES` | `[]` | profiles applied site-wide |
+| `JSONLD_SERIALIZER` | `seo_suite.schema.default_serializer` | swap JSON-LD serialization |
+| `ADMIN_GROUP_APPS` | `True` | show core and contrib apps as one admin section |
 | `ROBOTS_TXT_FALLBACK` | `"User-agent: *\nAllow: /"` | served when no robots.txt version is active |
 | `ROBOTS_SITEMAP_URLS` | `[]` | URLs appended to robots.txt as `Sitemap:` lines |
 | `ROBOTS_CACHE_TTL` | `0` | cache served robots.txt (0 = off) |

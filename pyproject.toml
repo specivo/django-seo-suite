@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-seo-suite"
-version = "0.3.0"
+version = "0.4.0"
 description = "A lightweight, extensible SEO metadata layer for Django: titles, meta tags, canonical URLs, hreflang, JSON-LD schema and Open Graph for models and views."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -42,7 +42,7 @@ dev = [
 ]
 
 # Discovery group that third-party extension packages publish into.
-# The free package ships none; seo_suite.apps.SeoSuiteConfig.ready() loads any
+# This package registers none; seo_suite.apps.SeoSuiteConfig.ready() loads any
 # entry points registered here at startup (in addition to the seo_extensions.py
 # autodiscovery convention).
 [project.entry-points."seo_suite.extensions"]
