@@ -225,6 +225,21 @@ class RobotsTxtAddForm(forms.ModelForm):
         )
         return True
 
+    def clean_content(self):
+        content = self.cleaned_data.get("content") or ""
+        from urllib.parse import unquote
+
+        from .sitemaps.hidden import mentions_hidden
+
+        if mentions_hidden(content) or mentions_hidden(unquote(content)):
+            raise forms.ValidationError(
+                gettext(
+                    "This text names a hidden sitemap (SITEMAP_HIDDEN). robots.txt is public: remove the "
+                    "line, and submit the hidden sitemap in the search consoles instead."
+                )
+            )
+        return self.cleaned_data.get("content")
+
     def clean(self):
         cleaned = super().clean()
         if self.presets is None or "content" not in cleaned:

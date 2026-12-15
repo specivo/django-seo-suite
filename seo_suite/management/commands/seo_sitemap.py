@@ -3,11 +3,16 @@
 ::
 
     manage.py seo_sitemap build --output DIR [--base-url URL] [--section NAME ...]
-                                [--max-seconds N] [--gzip] [--dry-run]
+                                [--max-seconds N] [--gzip] [--dry-run] [--hidden]
+    manage.py seo_sitemap secret [--length N]
 
 ``build`` writes the index and the page files of ``SEO_SUITE["SITEMAPS"]`` into
 ``DIR`` (see ``seo_suite.sitemaps.build``). ``--base-url`` is the URL ``DIR`` is
 served under (default: ``https://<CANONICAL_DOMAIN>/`` or the current ``Site``).
+``--hidden`` builds only the sections hidden by ``SEO_SUITE["SITEMAP_HIDDEN"]``
+into a directory the site serves under the secret folder; ``--base-url`` (the
+secret URL) is then required and the output directory is not printed.
+``secret`` prints a random folder name for ``SITEMAP_HIDDEN["secret_path"]``.
 
 Exit codes: 0 done; 1 failed (a configuration or usage error, or a section or
 page that could not be written); 2 stopped by ``--max-seconds`` with files left
@@ -25,6 +30,7 @@ import sys
 from django.core.management.base import BaseCommand, CommandParser
 
 from ...sitemaps.build import BuildError, BuildOptions, SitemapBuilder, default_base_url
+from ...sitemaps.hidden import DEFAULT_SECRET_LENGTH, SECRET_LENGTH_RANGE, generate_secret_path
 
 EXIT_DONE = 0
 EXIT_FAILED = 1
@@ -39,6 +45,17 @@ class _ExitOneParser(CommandParser):
             self.print_usage(sys.stderr)
             self.exit(EXIT_FAILED, f"{self.prog}: error: {message}\n")
         super().error(message)
+
+
+def _length(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    low, high = SECRET_LENGTH_RANGE
+    if not low <= number <= high:
+        raise argparse.ArgumentTypeError(f"must be a whole number from {low} to {high}, not {value!r}")
+    return number
 
 
 def _seconds(value: str) -> float:
@@ -85,6 +102,15 @@ class Command(BaseCommand):
         )
         build.add_argument("--gzip", action="store_true", help="Write the page files gzip-compressed (.xml.gz).")
         build.add_argument("--dry-run", action="store_true", help="List the files that would be written.")
+        build.add_argument(
+            "--hidden",
+            action="store_true",
+            help="Build only the hidden sections (SITEMAP_HIDDEN); needs --base-url, the secret URL.",
+        )
+        secret = subcommands.add_parser("secret", help="Print a random folder name for SITEMAP_HIDDEN['secret_path'].")
+        secret.add_argument(
+            "--length", type=_length, default=DEFAULT_SECRET_LENGTH, help="Characters, 16 to 128 (default 24)."
+        )
 
     def run_from_argv(self, argv):
         super().run_from_argv(argv)
@@ -96,32 +122,44 @@ class Command(BaseCommand):
         self.verbosity = options["verbosity"]
         if options["action"] == "build":
             self.exit_code = self._build(options)
+        elif options["action"] == "secret":
+            self.stdout.write(generate_secret_path(options["length"]))
 
     def _say(self, message: str, *, level: int = 1, err: bool = False) -> None:
         if self.verbosity >= level:
             (self.stderr if err else self.stdout).write(message)
 
+    @staticmethod
+    def _builder(options) -> SitemapBuilder:
+        if options["hidden"] and not options["base_url"]:
+            raise BuildError("--hidden needs --base-url: the secret URL the output directory is served under")
+        base_url = options["base_url"] or default_base_url()
+        if not base_url:
+            raise BuildError("no --base-url given and neither CANONICAL_DOMAIN nor django.contrib.sites is set")
+        return SitemapBuilder(
+            options["output"],
+            base_url,
+            BuildOptions(
+                sections=tuple(options["sections"] or ()),
+                compress=options["gzip"],
+                max_seconds=options["max_seconds"],
+                dry_run=options["dry_run"],
+                hidden=options["hidden"],
+            ),
+        )
+
     def _build(self, options) -> int:
         try:
-            base_url = options["base_url"] or default_base_url()
-            if not base_url:
-                raise BuildError("no --base-url given and neither CANONICAL_DOMAIN nor django.contrib.sites is set")
-            builder = SitemapBuilder(
-                options["output"],
-                base_url,
-                BuildOptions(
-                    sections=tuple(options["sections"] or ()),
-                    compress=options["gzip"],
-                    max_seconds=options["max_seconds"],
-                    dry_run=options["dry_run"],
-                ),
-            )
+            builder = self._builder(options)
             result = builder.run()
         except (BuildError, OSError) as exc:
+            if isinstance(exc, OSError) and options["hidden"]:
+                exc = exc.strerror or type(exc).__name__  # the path may hold the secret folder
             self._say(f"seo_sitemap build: {exc}", err=True)
             return EXIT_FAILED
         verb = "Would write" if result.dry_run else "Wrote"
-        self._say(f"{verb} {len(result.written)} file(s) to {builder.output}.")
+        where = "" if options["hidden"] else f" to {builder.output}"  # the hidden directory may hold the secret
+        self._say(f"{verb} {len(result.written)} file(s){where}.")
         for name in result.written:
             self._say(f"  {name}", level=2, err=True)
         if result.removed:
