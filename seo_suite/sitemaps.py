@@ -14,6 +14,8 @@ For each item the sitemap runs the same resolver as the page (global, site,
 * Only the canonical and ``robots`` are needed, so the resolution runs without
   the cache, without the ``seo_metadata_resolved`` signal and without building
   JSON-LD (``Context.extra["skip_schema"]``).
+* While the indexing guard is active for the sitemap's domain
+  (``SEO_SUITE["INDEXING_GUARD"]``), ``get_urls`` returns no URLs.
 
 The view layer (``SeoViewMixin``) is not part of a sitemap resolution, because
 there is no view: a canonical set only on a view cannot reach ``<loc>``.
@@ -36,6 +38,8 @@ from urllib.parse import urlsplit
 
 from django.contrib.sitemaps import Sitemap
 from django.utils import translation
+
+from .guard import indexing_blocked
 
 logger = logging.getLogger("seo_suite")
 
@@ -64,8 +68,12 @@ class SeoSitemap(Sitemap):
     def get_urls(self, page=1, site=None, protocol=None):
         # Resolve each item once per call: ``_items`` (noindex filter) and
         # ``location`` share this dict, keyed by item and language.
+        domain = self.get_domain(site)
+        if indexing_blocked(host=domain):
+            # Non-production deployment: list nothing (see seo_suite.guard).
+            return []
         self._seo_resolved = {}
-        self._seo_domain = self.get_domain(site)
+        self._seo_domain = domain
         self._seo_site_id = self.get_seo_site_id(site)
         try:
             return super().get_urls(page=page, site=site, protocol=protocol)
@@ -89,6 +97,10 @@ class SeoSitemap(Sitemap):
         return get_current_site_id(None)
 
     def _items(self):
+        if indexing_blocked(host=self._seo_domain):
+            # Also reached by the sitemap index (paginator), outside get_urls: no
+            # item is resolved on a guarded deployment.
+            return []
         items = super()._items()
         if not self.exclude_noindex:
             return items

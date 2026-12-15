@@ -56,6 +56,10 @@ DEFAULTS: dict[str, Any] = {
     "JSONLD_SERIALIZER": "seo_suite.schema.default_serializer",
     # --- admin ---
     "ADMIN_GROUP_APPS": True,  # merge seo_suite* apps into one admin index section
+    # --- non-production indexing guard (see seo_suite/guard.py) ---
+    "INDEXING_GUARD": False,  # True: noindex every page, header and robots.txt in this process
+    "INDEXING_GUARD_HOSTS": [],  # non-production hosts (ALLOWED_HOSTS syntax); empty = every host
+    "INDEXING_GUARD_ROBOTS_TXT": True,  # serve "Disallow: /" while the guard is active
 }
 
 # Settings expressed as dotted import strings, resolved lazily to objects.

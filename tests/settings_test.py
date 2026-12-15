@@ -127,3 +127,8 @@ SEO_SUITE = {
         "robots": "index,follow",
     },
 }
+
+# --- non-production indexing guard ---
+# RobotsTagMiddleware is installed for the whole suite: with the guard off (the
+# default) it must leave every response untouched. tests/test_guard.py turns it on.
+MIDDLEWARE = ["seo_suite.middleware.RobotsTagMiddleware", *MIDDLEWARE]
