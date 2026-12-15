@@ -2,6 +2,8 @@
 
 Hidden sitemaps: ``E046``, ``E047``, ``W046``, ``W047``, ``W048``, ``W049``.
 
+News sitemaps: ``W041``, ``W042``, ``W045``.
+
 Registered with the other checks through ``seo_suite.checks.ALL_CHECKS``; the
 ID table is in that module's docstring.
 """
@@ -10,7 +12,6 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import unquote
 
 from django.core import checks
 
@@ -231,7 +232,7 @@ def _outside_index_folder(config) -> list[checks.CheckMessage]:
 
 def check_hidden_robots(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
     """E047: no ``ROBOTS_SITEMAP_URLS`` entry may point at a hidden sitemap."""
-    from .hidden import hidden_sitemaps, mentions_hidden
+    from .hidden import hidden_sitemaps, reveals_hidden
 
     config = hidden_sitemaps()
     entries = _raw("ROBOTS_SITEMAP_URLS")
@@ -244,5 +245,152 @@ def check_hidden_robots(app_configs=None, **kwargs) -> list[checks.CheckMessage]
             id="seo_suite.E047",
         )
         for number, entry in enumerate(entries, start=1)
-        if isinstance(entry, str) and mentions_hidden(unquote(entry), config)
+        if isinstance(entry, str) and reveals_hidden(entry, config)
     ]
+
+
+# --- news sitemaps (W041, W042, W045) ----------------------------------------------------------------
+
+
+def _news_sections():
+    """``(name, class)`` of every usable ``NewsSitemap`` section, hidden ones included."""
+    from .discovery import sitemap_sections
+    from .news import NewsSitemap
+
+    return [
+        (section.name, section.sitemap_class)
+        for section in sitemap_sections()
+        if section.error is None
+        and isinstance(section.sitemap_class, type)
+        and issubclass(section.sitemap_class, NewsSitemap)
+    ]
+
+
+def _news_required(name: str, cls) -> list[checks.CheckMessage]:
+    """W041: a news section needs a publication name and a publication date field."""
+    from .news import NewsSitemap
+
+    missing = []
+    if cls.news_publication_name is NewsSitemap.news_publication_name and not (
+        isinstance(cls.publication_name, str) and cls.publication_name.strip()
+    ):
+        missing.append("publication_name")
+    if cls.news_publication_date is NewsSitemap.news_publication_date and not (
+        isinstance(cls.publication_date_field, str) and cls.publication_date_field
+    ):
+        missing.append("publication_date_field")
+    if not missing:
+        return []
+    return [
+        checks.Warning(
+            f"News sitemap section {name!r} ({cls.__name__}) has no {' or '.join(missing)}.",
+            hint="Without publication_date_field the section lists nothing; without a publication name every "
+            "URL is left out. Set publication_name to the name Google News shows (nothing in parentheses) and "
+            "publication_date_field to the indexed field of the first publication.",
+            id="seo_suite.W041",
+        )
+    ]
+
+
+def _news_limits(name: str, cls) -> list[checks.CheckMessage]:
+    """W042: ``news_window`` within Google's two days, ``limit`` within Google's 1,000 URLs."""
+    import datetime
+
+    from .news import MAX_NEWS_URLS, NEWS_WINDOW
+
+    problems = []
+    window = cls.news_window
+    if not isinstance(window, datetime.timedelta) or not datetime.timedelta(0) < window <= NEWS_WINDOW:
+        problems.append(f"news_window = {window!r} is not a timedelta of more than 0 and at most two days")
+    # The class attribute in force (``NewsSitemap`` sets 1,000; a subclass may change it).
+    limit = next(klass.__dict__["limit"] for klass in cls.__mro__ if "limit" in klass.__dict__)
+    if isinstance(limit, property):
+        limit = None  # computed per instance: not checked
+    if limit is not None and not (
+        isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= MAX_NEWS_URLS
+    ):
+        problems.append(f"limit = {limit!r} is not a whole number from 1 to {MAX_NEWS_URLS}")
+    return [
+        checks.Warning(
+            f"News sitemap section {name!r} ({cls.__name__}): {problem}.",
+            hint="Google reads news articles of the last two days only, and at most 1,000 news URLs per file.",
+            id="seo_suite.W042",
+        )
+        for problem in problems
+    ]
+
+
+def _news_index(name: str, cls) -> list[checks.CheckMessage]:
+    """W045: the window filters on ``publication_date_field``; without an index it scans the table."""
+    from django.db import models
+    from django.db.models import QuerySet
+
+    field_name = cls.publication_date_field
+    if not (isinstance(field_name, str) and field_name):
+        return []
+    items = _items_without_queries(cls)
+    if items is None:
+        return []
+    if not isinstance(items, QuerySet):
+        return []
+    meta = items.model._meta
+    try:
+        field = meta.get_field(field_name)
+    except Exception:  # noqa: BLE001
+        problem = f"publication_date_field {field_name!r} is not a field of {meta.label}"
+    else:
+        if not isinstance(field, models.DateField):
+            problem = f"publication_date_field {field_name!r} of {meta.label} is not a date or datetime field"
+        elif (
+            field.db_index
+            or field.unique
+            or field.primary_key
+            or any(index.fields and index.fields[0].lstrip("-") == field_name for index in meta.indexes)
+        ):
+            return []
+        else:
+            problem = f"publication_date_field {field_name!r} of {meta.label} has no index of its own"
+    return [
+        checks.Warning(
+            f"News sitemap section {name!r}: {problem}.",
+            hint="The two-day window is a range on this field: add db_index=True (or an index that starts with "
+            "it), or every news sitemap request reads the whole table.",
+            id="seo_suite.W045",
+        )
+    ]
+
+
+class _QueryBlocked(Exception):
+    """Internal: ``items()`` tried to query while a check built it."""
+
+
+def _block_queries(execute, sql, params, many, context):
+    raise _QueryBlocked
+
+
+def _items_without_queries(cls):
+    """``cls().items()`` built with every database connection refusing queries; ``None`` if it fails.
+
+    Checks never query: an ``items()`` that evaluates its queryset (a list) is skipped.
+    """
+    from contextlib import ExitStack
+
+    from django.db import connections
+
+    with ExitStack() as stack:
+        for alias in connections:
+            stack.enter_context(connections[alias].execute_wrapper(_block_queries))
+        try:
+            return cls().items()
+        except Exception:  # noqa: BLE001 - E040 and the page itself report a broken section
+            return None
+
+
+def check_news_sitemaps(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W041 / W042 / W045: every ``NewsSitemap`` section is complete, within Google's limits and indexed."""
+    messages: list[checks.CheckMessage] = []
+    for name, cls in _news_sections():
+        messages.extend(_news_required(name, cls))
+        messages.extend(_news_limits(name, cls))
+        messages.extend(_news_index(name, cls))
+    return messages

@@ -39,10 +39,26 @@ from django.views.decorators.debug import sensitive_variables
 
 logger = logging.getLogger("seo_suite")
 
-__all__ = ["IMAGE_NAMESPACE", "MAX_IMAGES_PER_URL", "SitemapImage", "UnstableImageURL", "is_signed_url"]
+__all__ = [
+    "IMAGE_NAMESPACE",
+    "MAX_IMAGES_PER_URL",
+    "SitemapImage",
+    "UnstableImageURL",
+    "is_signed_url",
+    # video entries
+    "VIDEO_NAMESPACE",
+    # news entries
+    "NEWS_NAMESPACE",
+]
 
 #: Namespace of Google's image extension.
 IMAGE_NAMESPACE = ("image", "http://www.google.com/schemas/sitemap-image/1.1")
+
+#: Namespace of Google's video extension (entries: ``seo_suite.sitemaps.videos``).
+VIDEO_NAMESPACE = ("video", "http://www.google.com/schemas/sitemap-video/1.1")
+
+#: Namespace of Google's news extension (entries: ``seo_suite.sitemaps.news``, news sections only).
+NEWS_NAMESPACE = ("news", "http://www.google.com/schemas/sitemap-news/0.9")
 
 #: XML namespace of hreflang alternates.
 XHTML_NAMESPACE = ("xhtml", "http://www.w3.org/1999/xhtml")
@@ -54,12 +70,15 @@ MAX_IMAGES_PER_URL = 1000
 MAX_URL_LENGTH = 2048
 
 #: URL-dict key -> namespace declared on a page where some URL has a non-empty value.
-#: Later entry kinds append theirs (``("videos", VIDEO_NAMESPACE)``) next to their
-#: collector in ``SeoSitemap._seo_entry_collectors``; the order is the order of the
-#: ``xmlns`` attributes.
+#: Each entry kind adds its pair next to its collector in
+#: ``SeoSitemap._seo_entry_collectors``; the order is the order of the ``xmlns`` attributes.
 ENTRY_NAMESPACES: list[tuple[str, tuple[str, str]]] = [
     ("alternates", XHTML_NAMESPACE),
     ("images", IMAGE_NAMESPACE),
+    # video entries
+    ("videos", VIDEO_NAMESPACE),
+    # news entries
+    ("news", NEWS_NAMESPACE),
 ]
 
 
@@ -104,6 +123,11 @@ _SIGNATURE_PARAMS = frozenset(
 _SIGNATURE_PREFIXES = ("x-amz-", "x-goog-", "x-oss-")
 _AZURE_SAS_PARAMS = frozenset({"sv", "se", "si", "sp", "sr"})
 _EXPIRY_PARAMS = frozenset({"expires", "exp", "e"})
+# Video platforms (0.5.0, video entries): Kaltura sessions, and JSON Web Tokens (which carry
+# their expiry inside) in these parameters: Mux, Brightcove and similar signed playback.
+_CREDENTIAL_PARAMS = frozenset({"ks", "jwt", "access_token"})  # live credentials by name alone
+_JWT_PARAMS = frozenset({"token", "auth", "bcov_auth"})
+_JWT = re.compile(r"eyJ[\w-]*\.[\w-]+\.[\w-]*")
 
 
 def is_signed_url(url: str) -> bool:
@@ -116,7 +140,10 @@ def is_signed_url(url: str) -> bool:
     (``hdnts``, ``__token__``), Cloudinary token auth, CloudFront and similar
     (``Signature`` with ``Expires``, ``Key-Pair-Id`` or ``Policy``), Azure SAS
     (``sig`` with ``sv``, ``se``, ``si``, ``sp`` or ``sr``), edge tokens (``token``
-    with ``expires``, ``exp`` or ``e``) and Firebase Storage download tokens. No I/O.
+    with ``expires``, ``exp`` or ``e``), ``sig``/``signature`` with one of those,
+    Firebase Storage download tokens, Kaltura sessions (``ks``), ``jwt`` and
+    OAuth ``access_token`` parameters, and JSON Web Tokens in ``token``,
+    ``auth`` or ``bcov_auth`` (Mux, Brightcove). No I/O.
 
     Not detected: tokens carried in the path (some CDNs) and stable public
     signatures (imgix ``s=``, Cloudinary ``s--...--``), which do not expire.
@@ -127,14 +154,22 @@ def is_signed_url(url: str) -> bool:
     parts = urlsplit(url)
     if not parts.query:
         return False
-    names = {name.lower() for name, _value in parse_qsl(parts.query, keep_blank_values=True)}
-    return _signed_names(names, parts.hostname or "")
+    pairs = [(name.lower(), value) for name, value in parse_qsl(parts.query, keep_blank_values=True)]
+    names = {name for name, _value in pairs}
+    if _signed_names(names, parts.hostname or ""):
+        return True
+    # video entries: a session, an access token or a JSON Web Token
+    if names & _CREDENTIAL_PARAMS:
+        return True
+    return any(name in _JWT_PARAMS and _JWT.fullmatch(value) for name, value in pairs)
 
 
 def _signed_names(names: set[str], host: str) -> bool:
     if names & _SIGNATURE_PARAMS or any(name.startswith(_SIGNATURE_PREFIXES) for name in names):
         return True
     if "signature" in names and names & {"expires", "key-pair-id", "policy"}:
+        return True
+    if names & {"sig", "signature"} and names & _EXPIRY_PARAMS:  # JW Player and similar URL signing
         return True
     if "sig" in names and names & _AZURE_SAS_PARAMS:
         return True
@@ -145,6 +180,10 @@ def _signed_names(names: set[str], host: str) -> bool:
 
 # Characters that need no IRI encoding: such a URL is written as it is (fast path).
 _URI_SAFE = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*")
+# Characters that IDNA 2003 (Python's codec) and UTS 46 (browsers, crawlers) encode differently.
+_IDNA_DEVIATIONS = frozenset("\u00df\u03c2\u200c\u200d")
+# An IDNA-encoded host name: letters, digits, hyphens and dots only.
+_ASCII_HOST = re.compile(r"[A-Za-z0-9.-]+")
 # C0 controls, DEL and C1 controls: never part of a usable URL.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
@@ -198,8 +237,8 @@ def entry_url(value: Any, protocol: str, domain: str) -> str | None:
         raise Dropped("control characters")
     url = _absolute(url, protocol, domain)
     try:
-        parts = _checked_parts(url)
-        if parts.fragment or "#" in url:
+        parts, host_changed = _checked_parts(url)
+        if parts.fragment or "#" in url or host_changed:
             url = urlunsplit(parts._replace(fragment=""))
         if not _URI_SAFE.fullmatch(url):
             url = iri_to_uri(url)
@@ -211,7 +250,11 @@ def entry_url(value: Any, protocol: str, domain: str) -> str | None:
 
 
 def _checked_parts(url: str):
-    """``urlsplit(url)`` of an absolute ``http(s)`` URL with a plain host; :class:`Dropped` otherwise."""
+    """``(urlsplit(url), host_changed)`` of an absolute ``http(s)`` URL with a plain host.
+
+    A non-ASCII host is IDNA-encoded (``host_changed``), so the written host is
+    the one a crawler resolves. :class:`Dropped` otherwise.
+    """
     try:
         parts = urlsplit(url)
         _port = parts.port  # raises ValueError when out of range or not a number
@@ -223,11 +266,25 @@ def _checked_parts(url: str):
     host = parts.hostname
     if not host:
         raise Dropped("no host")
-    if " " in host or "%" in host:
+    if " " in host or "%" in host or "\\" in parts.netloc:
         raise Dropped("malformed host")
     if "@" in parts.netloc:
         raise Dropped("credentials in URL")
-    return parts
+    if _port == 0:
+        raise Dropped("malformed URL")
+    if host.isascii():
+        return parts, False
+    if any(char in host for char in _IDNA_DEVIATIONS):
+        # IDNA 2003 maps these to other letters (straße -> strasse): a different domain.
+        raise Dropped("ambiguous international host")
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise Dropped("malformed host") from exc
+    if not _ASCII_HOST.fullmatch(ascii_host):
+        raise Dropped("malformed host")
+    netloc = ascii_host if _port is None else f"{ascii_host}:{_port}"
+    return parts._replace(netloc=netloc), True
 
 
 def _redacted(url: str) -> str:
@@ -265,7 +322,7 @@ class _Full(Exception):
 
 
 @sensitive_variables("value", "loc")
-def collect_images(sitemap, item, protocol: str, domain: str) -> list[SitemapImage]:
+def collect_images(sitemap, item, protocol: str, domain: str, location: str | None = None) -> list[SitemapImage]:
     """The images of one sitemap URL: ``sitemap.images(item)`` cleaned, deduplicated and capped.
 
     Values that cannot be listed are dropped; one warning per item says how many

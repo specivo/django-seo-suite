@@ -18,6 +18,18 @@ __all__ = ["AbstractSeoObject", "SeoObject"]
 
 
 class SeoObject(SiteScopeMixin, AbstractSeoObject):
+    # Set by ``seo_pin --apply`` (adoption): a digest of the values it wrote. Blank for
+    # rules a person wrote. A rule whose values no longer match the digest was edited
+    # since and is left alone; the admin clears it when a person saves the rule.
+    pin_digest = models.CharField(
+        _("pinned by seo_pin"),
+        max_length=64,
+        blank=True,
+        default="",
+        editable=False,
+        help_text=_("Set when seo_pin created the rule from the site's earlier values; cleared when edited here."),
+    )
+
     class Meta:
         app_label = "seo_suite_seoobject"
         verbose_name = _("SEO object rule")

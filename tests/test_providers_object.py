@@ -278,12 +278,12 @@ class TestMigrationDuplicateCheck:
         try:
             for i, site in enumerate([None, 1, 2, None, 3]):
                 Old.objects.create(content_type_id=ct, object_id=i + 1, site_id=site)
-            migrate((self.APP, "0003_site_scope"))
-            pairs = list(SeoObject.objects.order_by("object_id").values_list("site_id", "site_scope"))
+            At0003 = migrate((self.APP, "0003_site_scope")).get_model(self.APP, "SeoObject")
+            pairs = list(At0003.objects.order_by("object_id").values_list("site_id", "site_scope"))
             assert pairs == [(None, 0), (1, 1), (2, 2), (None, 0), (3, 3)]
         finally:
-            SeoObject._base_manager.all().delete()
             migrate_to_latest()
+            SeoObject._base_manager.all().delete()
 
 
 class TestNonIntegerPrimaryKey:
