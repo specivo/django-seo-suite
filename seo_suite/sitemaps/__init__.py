@@ -15,6 +15,13 @@ Public names (SemVer):
   ``entry_prefetch_related``, ``prefetch_entries(items)``, ``is_stable_image_url(url)``,
   ``seo_metadata(item)``; :class:`SitemapImage`, :class:`UnstableImageURL`, :func:`is_signed_url`,
   ``IMAGE_NAMESPACE``, ``MAX_IMAGES_PER_URL``.
+* Videos (``seo_suite.sitemaps.videos``), opt-in: ``SeoSitemap.videos(item)``,
+  ``is_stable_video_url(url)``; :class:`SitemapVideo`, :class:`UnstableVideoURL`,
+  ``VIDEO_NAMESPACE``, ``MAX_DESCRIPTION_LENGTH``, ``MIN_DURATION``, ``MAX_DURATION``, ``MAX_VIDEOS_PER_URL``.
+* News (``seo_suite.sitemaps.news``), opt-in section type: :class:`NewsSitemap` (``publication_name``,
+  ``publication_date_field``, ``news_window``; hooks ``news_publication_name``, ``news_language``,
+  ``news_publication_date``, ``news_title``, ``news_window_bounds``), :class:`SitemapNews`,
+  :func:`google_news_language`, ``NEWS_NAMESPACE``, ``MAX_NEWS_URLS``, ``NEWS_WINDOW``.
 * The templates ``seo_suite/sitemap.xml`` (context ``urlset``, ``namespaces``) and
   ``seo_suite/sitemap_index.xml`` (``sitemaps`` with ``location``, ``last_mod``). URL dicts
   may gain keys in later releases (image, video and news entries).
@@ -56,3 +63,30 @@ from .entries import (  # noqa: E402
 )
 
 __all__ += ["IMAGE_NAMESPACE", "MAX_IMAGES_PER_URL", "SitemapImage", "UnstableImageURL", "is_signed_url"]
+
+# Videos (0.5.0).
+from .entries import VIDEO_NAMESPACE  # noqa: E402
+from .videos import (  # noqa: E402
+    MAX_DESCRIPTION_LENGTH,
+    MAX_DURATION,
+    MAX_VIDEOS_PER_URL,
+    MIN_DURATION,
+    SitemapVideo,
+    UnstableVideoURL,
+)
+
+__all__ += [
+    "MAX_DESCRIPTION_LENGTH",
+    "MAX_DURATION",
+    "MAX_VIDEOS_PER_URL",
+    "MIN_DURATION",
+    "SitemapVideo",
+    "UnstableVideoURL",
+    "VIDEO_NAMESPACE",
+]
+
+# News (0.5.0).
+from .entries import NEWS_NAMESPACE  # noqa: E402
+from .news import MAX_NEWS_URLS, NEWS_WINDOW, NewsSitemap, SitemapNews, google_news_language  # noqa: E402
+
+__all__ += ["MAX_NEWS_URLS", "NEWS_NAMESPACE", "NEWS_WINDOW", "NewsSitemap", "SitemapNews", "google_news_language"]

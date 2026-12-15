@@ -371,3 +371,60 @@ class Gallery(models.Model):
 
     def get_absolute_url(self):
         return f"/galleries/{self.slug}/"
+
+
+# --- sitemap videos -------------------------------------------------------------
+
+
+class ArticleVideo(models.Model):
+    """A video row of an ``Article``: read through ``entry_prefetch_related = ("videos",)``.
+
+    No cascade and no constraint, so deleting an ``Article`` costs the same queries as
+    before this model existed (other tests count them).
+    """
+
+    article = models.ForeignKey(Article, on_delete=models.DO_NOTHING, db_constraint=False, related_name="videos")
+    title = models.CharField(max_length=200)
+    description = models.TextField()
+    thumbnail = models.FileField(upload_to="thumbs/", max_length=500)
+    file = models.FileField(upload_to="videos/", max_length=500, blank=True)
+    player_url = models.CharField(max_length=500, blank=True)
+    duration = models.PositiveIntegerField(null=True, blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+    def sitemap_video(self):
+        from seo_suite.sitemaps import SitemapVideo
+
+        return SitemapVideo(
+            thumbnail_loc=self.thumbnail,
+            title=self.title,
+            description=self.description,
+            content_loc=self.file,
+            player_loc=self.player_url,
+            duration=self.duration,
+            publication_date=self.published_at,
+        )
+
+
+# --- sitemap news -----------------------------------------------------------------
+
+
+class NewsArticle(models.Model):
+    """An article listed by ``NewsSitemap``: ``published_at`` is indexed, as the docs advise."""
+
+    title = models.CharField(max_length=200)
+    slug = models.SlugField(max_length=100)
+    published_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    updated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+    def __str__(self):
+        return self.title
+
+    def get_absolute_url(self):
+        return f"/news/{self.slug}/"
