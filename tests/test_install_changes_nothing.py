@@ -32,14 +32,14 @@ from pathlib import Path
 import pytest
 from django.apps import apps
 from django.contrib.sitemaps import Sitemap
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import Client, override_settings
 
 from seo_suite.conf import DEFAULTS
 from seo_suite.sitemaps import SeoSitemap
 
 from .install_changes_nothing import scenario
-from .install_changes_nothing.normalise import normalise
+from .install_changes_nothing.normalise import normalise, same_jsonld_key_order
 
 HERE = Path(__file__).parent / "install_changes_nothing"
 BASELINE_FILE = HERE / "baseline" / f"{scenario.variant()}.json"
@@ -92,7 +92,35 @@ def test_response_is_unchanged_from_040(case, middleware):
     actual = _render(case, MIDDLEWARE_SETS[middleware])
     assert actual["status"] == expected["status"], case.path
     assert actual["headers"] == expected["headers"], case.path
-    assert actual["body"] == expected["body"], _diff(expected["body"], actual["body"])
+    body = actual["body"]
+    if connection.vendor == "mysql":
+        body = same_jsonld_key_order(expected["body"], body)
+    assert body == expected["body"], _diff(expected["body"], body)
+
+
+_LD = '<p>x</p><script type="application/ld+json">{}</script>'
+
+
+@pytest.mark.parametrize(
+    ("actual", "accepted"),
+    [
+        ('{"name": "A", "@type": "Thing"}', True),  # key order only: what MySQL does
+        ('{"name": "B", "@type": "Thing"}', False),  # another value
+        ('{"name": "\\u0041", "@type": "Thing"}', False),  # same JSON, other escaping
+        ('{"name":"A", "@type": "Thing"}', False),  # other separators
+        ('{"@type": "Thing"}', False),  # a key fewer
+    ],
+)
+def test_jsonld_key_order_normalisation_accepts_only_a_key_order_change(actual, accepted):
+    expected_body = _LD.format('{"@type": "Thing", "name": "A"}')
+    actual_body = _LD.format(actual)
+    assert (same_jsonld_key_order(expected_body, actual_body) == expected_body) is accepted
+
+
+def test_jsonld_key_order_normalisation_leaves_other_bytes_alone():
+    expected_body = _LD.format('{"@type": "Thing", "name": "A"}')
+    actual_body = _LD.format('{"name": "A", "@type": "Thing"}').replace("<p>x</p>", "<p>y</p>")
+    assert same_jsonld_key_order(expected_body, actual_body) == expected_body.replace("<p>x</p>", "<p>y</p>")
 
 
 def _locs(bodies) -> list[str]:

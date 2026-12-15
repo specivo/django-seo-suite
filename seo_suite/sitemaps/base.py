@@ -468,9 +468,13 @@ class SeoSitemap(Sitemap):
             # Also reached by the sitemap index (paginator), outside get_urls: no
             # item is read or resolved on a guarded deployment.
             return [], False
-        items = self.items()
+        items = self._seo_items()
         keyed = keyset_source(items)
         return (items, False) if keyed is None else (keyed, True)
+
+    def _seo_items(self):
+        """The raw items before paging: ``items()``. A section type may narrow them (news: the window)."""
+        return self.items()
 
     def _seo_per_page(self) -> int:
         if not self.i18n:

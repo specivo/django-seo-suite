@@ -23,6 +23,7 @@ from django.utils.translation import gettext_lazy as _
 
 from seo_suite.admin_actions import PurgeActionsMixin
 
+from .admin_transfer import RedirectTransferMixin
 from .changes import bulk_changes, invalidate_redirects
 from .models import NotFoundPath, Redirect
 from .validation import validate_rule
@@ -71,7 +72,7 @@ class SiteScopeFilter(admin.SimpleListFilter):
 
 
 @admin.register(Redirect)
-class RedirectAdmin(admin.ModelAdmin):
+class RedirectAdmin(RedirectTransferMixin, admin.ModelAdmin):
     list_display = ("source", "target", "status", "match_type", "site_id", "language", "enabled", "hits")
     list_filter = ("status", "match_type", "enabled", "auto_created", SiteScopeFilter)
     search_fields = ("source", "target")
@@ -86,7 +87,7 @@ class RedirectAdmin(admin.ModelAdmin):
             {"fields": ("note", "hits", "last_hit_at", "auto_created", "source_object", "created_at", "updated_at")},
         ),
     )
-    actions = ("enable_rules", "disable_rules", "flatten_chains")
+    actions = ("enable_rules", "disable_rules", "flatten_chains", "export_csv", "export_jsonl")
 
     # --- regex permission -----------------------------------------------------
 

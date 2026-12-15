@@ -229,3 +229,52 @@ class NotFoundPath(models.Model):
 
     def __str__(self) -> str:
         return self.path
+
+
+class RedirectImport(models.Model):
+    """The progress of one import (F09), so a run stopped by its time budget continues later.
+
+    One row per import started in the admin (chunked, one slice per request) or by
+    ``seo_import`` (keyed by the file's SHA-256, so the same command line run again
+    from cron continues where it stopped). Short-lived: finished rows and their
+    stored uploads are removed by ``seo_purge imports`` after a day. Integer key, no
+    foreign keys and no signals, so the purge deletes it in plain batches.
+    """
+
+    PHASE_ROWS = "rows"
+    PHASE_SWEEP = "sweep"
+    PHASE_DONE = "done"
+
+    token = models.CharField(max_length=32, unique=True, editable=False)
+    user_id = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    kind = models.CharField(max_length=20, default="redirects", editable=False)
+    file_name = models.CharField(max_length=255, blank=True, editable=False)
+    original_name = models.CharField(max_length=255, blank=True, editable=False)
+    fingerprint = models.CharField(max_length=64, blank=True, editable=False)
+    options_key = models.CharField(max_length=64, blank=True, editable=False)
+    options = models.JSONField(default=dict, editable=False)
+    phase = models.CharField(max_length=8, default=PHASE_ROWS, editable=False)
+    next_row = models.PositiveBigIntegerField(default=1, editable=False)
+    sweep_after_pk = models.PositiveBigIntegerField(default=0, editable=False)
+    sweep_high_pk = models.PositiveBigIntegerField(default=0, editable=False)
+    counts = models.JSONField(default=dict, editable=False)
+    errors = models.JSONField(default=list, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True, editable=False)
+    updated_at = models.DateTimeField(auto_now=True, editable=False)
+    finished_at = models.DateTimeField(null=True, blank=True, editable=False)
+    #: An admin request runs a slice only after claiming it until this time (one slice at a time).
+    slice_until = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        app_label = "seo_suite_redirects"
+        verbose_name = _("redirect import")
+        verbose_name_plural = _("redirect imports")
+        # The purge's age field (seo_purge imports, check W011).
+        indexes = [models.Index(fields=["updated_at"], name="redirectimport_updated")]
+
+    def __str__(self) -> str:
+        return self.original_name or self.token
+
+    @property
+    def finished(self) -> bool:
+        return self.phase == self.PHASE_DONE

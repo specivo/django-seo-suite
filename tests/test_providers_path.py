@@ -256,8 +256,8 @@ class TestMigrationDuplicateCheck:
             assert "Nothing was changed" in message
             assert Old.objects.count() == 5  # nothing deleted
             # The application keeps working at 0003: the surplus row can be deleted as the message says.
-            SeoPath.objects.filter(pk=b.pk).delete()
-            assert SeoPath.objects.get(pk=a.pk).site_scope == 0
+            Old.objects.filter(pk=b.pk).delete()  # the 0003 model: later migrations added columns
+            assert Old.objects.get(pk=a.pk).site_scope == 0
         finally:
             Old.objects.all().delete()
             restore_partial_unique(Old, "seopath_unique_path_lang_all_sites")
@@ -270,12 +270,12 @@ class TestMigrationDuplicateCheck:
         try:
             for i, site in enumerate([None, 1, 2, None, 3]):
                 Old.objects.create(path=f"/p{i}/", site_id=site)
-            migrate((self.APP, "0003_site_scope"))
-            pairs = list(SeoPath.objects.order_by("path").values_list("site_id", "site_scope"))
+            At0003 = migrate((self.APP, "0003_site_scope")).get_model(self.APP, "SeoPath")
+            pairs = list(At0003.objects.order_by("path").values_list("site_id", "site_scope"))
             assert pairs == [(None, 0), (1, 1), (2, 2), (None, 0), (3, 3)]
         finally:
-            SeoPath._base_manager.all().delete()
             migrate_to_latest()
+            SeoPath._base_manager.all().delete()
 
 
 class TestScriptPrefix:

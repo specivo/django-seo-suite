@@ -1,0 +1,48 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+{% block extrahead %}{{ block.super }}{% if not job.finished %}
+<meta http-equiv="refresh" content="1;url={% url opts|admin_urlname:'import_progress' job.token %}?continue=1">{% endif %}
+{% endblock %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+&rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+&rsaquo; {% translate 'Import' %}
+</div>
+{% endblock %}
+{% block content %}
+{% if options.dry_run %}<p><strong>{% translate 'Dry run: nothing is changed.' %}</strong></p>{% endif %}
+{% if job.finished %}
+<p>{% translate 'The import is finished.' %}</p>
+{% elif job.phase == 'sweep' %}
+<p>{% translate 'All rows are imported. Deleting the rules the file does not hold…' %}</p>
+{% else %}
+<p>{% blocktranslate with row=job.next_row %}Imported up to row {{ row }}. The next part starts by itself; if it does not, press Continue.{% endblocktranslate %}</p>
+{% endif %}
+<table>
+<tr><th>{% translate 'Rows read' %}</th><td>{{ counts.read }}</td></tr>
+<tr><th>{% if options.dry_run %}{% translate 'Would be created' %}{% else %}{% translate 'Created' %}{% endif %}</th><td>{{ counts.created }}</td></tr>
+<tr><th>{% if options.dry_run %}{% translate 'Would be updated' %}{% else %}{% translate 'Updated' %}{% endif %}</th><td>{{ counts.updated }}</td></tr>
+<tr><th>{% translate 'Unchanged' %}</th><td>{{ counts.unchanged }}</td></tr>
+<tr><th>{% translate 'Kept (written by people)' %}</th><td>{{ counts.kept }}</td></tr>
+<tr><th>{% translate 'Not imported (errors)' %}</th><td>{{ counts.errors }}</td></tr>
+<tr><th>{% translate 'Repeated in the file' %}</th><td>{{ counts.duplicates }}</td></tr>
+{% if options.mode == 'replace' %}<tr><th>{% if options.dry_run %}{% translate 'Would be deleted' %}{% else %}{% translate 'Deleted' %}{% endif %}</th><td>{{ counts.deleted }}</td></tr>{% endif %}
+</table>
+{% if job.finished and options.mode == 'replace' and counts.errors %}<p>{% translate 'No rule was deleted: see the problems below.' %}</p>{% endif %}
+{% if problems %}
+<h2>{% translate 'Problems' %}</h2>
+<ul>{% for problem in problems %}<li>{{ problem.level }}: {{ problem.message }}</li>{% endfor %}</ul>
+{% if more_problems %}<p>{% blocktranslate count counter=more_problems %}And {{ counter }} more.{% plural %}And {{ counter }} more.{% endblocktranslate %}</p>{% endif %}
+<p><a href="{% url opts|admin_urlname:'import_errors' job.token %}">{% translate 'Download the problems as CSV' %}</a></p>
+{% endif %}
+{% if not job.finished %}
+<form method="post" action="{% url opts|admin_urlname:'import_progress' job.token %}" style="display:inline">{% csrf_token %}
+<input type="submit" value="{% translate 'Continue' %}"></form>
+<form method="post" action="{% url opts|admin_urlname:'import_cancel' job.token %}" style="display:inline">{% csrf_token %}
+<input type="submit" class="deletelink" value="{% translate 'Cancel the import' %}"></form>
+{% else %}
+<p><a href="{{ changelist_url }}">{% translate 'Back to the redirects' %}</a></p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+&rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+&rsaquo; {% translate 'Import' %}
+</div>
+{% endblock %}
+{% block content %}
+<p>{% blocktranslate %}A CSV file (columns source, target, status, and optionally match_type, site_id, language, keep_query, enabled, auto_created, note) or a JSON Lines file exported by this site. Up to {{ max_mb }} MB.{% endblocktranslate %}</p>
+<p>{% translate 'Start with a dry run: it checks every row and counts what would change. Batches are saved as they go, so a real import that stops halfway keeps what it imported; run it again to finish.' %}</p>
+<form method="post" enctype="multipart/form-data">{% csrf_token %}
+{{ form.as_p }}
+<input type="submit" value="{% translate 'Upload and start' %}">
+<a href="{% url opts|admin_urlname:'changelist' %}" class="button cancel-link">{% translate 'Cancel' %}</a>
+</form>
+{% endblock %}

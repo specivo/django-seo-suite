@@ -407,3 +407,24 @@ class ArticleVideo(models.Model):
             duration=self.duration,
             publication_date=self.published_at,
         )
+
+
+# --- sitemap news -----------------------------------------------------------------
+
+
+class NewsArticle(models.Model):
+    """An article listed by ``NewsSitemap``: ``published_at`` is indexed, as the docs advise."""
+
+    title = models.CharField(max_length=200)
+    slug = models.SlugField(max_length=100)
+    published_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    updated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+    def __str__(self):
+        return self.title
+
+    def get_absolute_url(self):
+        return f"/news/{self.slug}/"

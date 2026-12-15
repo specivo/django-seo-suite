@@ -52,6 +52,9 @@ ID                        Level    Condition
 ``seo_suite.E044``        Error    ``INDEXNOW`` is malformed (endpoint, key location, timeout, ...)
 ``seo_suite.W043``        Warning  an IndexNow key is set but no host can be built for the URLs
 ``seo_suite.W044``        Warning  an IndexNow key is set but the key file is not served at ``/<KEY>.txt``
+``seo_suite.W041``        Warning  a ``NewsSitemap`` section has no ``publication_name`` or ``publication_date_field``
+``seo_suite.W042``        Warning  a ``NewsSitemap`` window is not 0-2 days (exclusive of 0) or ``limit`` not 1-1,000
+``seo_suite.W045``        Warning  a ``NewsSitemap`` ``publication_date_field`` is missing, not a date or not indexed
 ========================  =======  ===========================================================
 """
 
@@ -701,6 +704,10 @@ from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E40
 # isort: split
 from .sitemaps.checks import check_hidden_robots, check_hidden_sitemaps  # noqa: E402
 
+# --- news sitemaps (W041, W042, W045): seo_suite/sitemaps/checks.py ---
+# isort: split
+from .sitemaps.checks import check_news_sitemaps  # noqa: E402
+
 # --- IndexNow (E043, E044, W043, W044): seo_suite/indexnow/checks.py ---
 # isort: split
 from .indexnow.checks import check_indexnow_config, check_indexnow_settings  # noqa: E402
@@ -738,6 +745,8 @@ ALL_CHECKS = (
     # IndexNow
     check_indexnow_settings,
     check_indexnow_config,
+    # news sitemaps
+    check_news_sitemaps,
 )
 
 
