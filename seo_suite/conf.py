@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     # --- default (lowest precedence) metadata seed ---
     "DEFAULTS": {
         "title_suffix": "",
-        "robots": "index,follow",
+        "robots": "index,follow",  # a string, a dict or a RobotsDirectives; written out normalised
         "og": {"type": "website"},
         "twitter": {},
     },
@@ -60,6 +60,11 @@ DEFAULTS: dict[str, Any] = {
     "INDEXING_GUARD": False,  # True: noindex every page, header and robots.txt in this process
     "INDEXING_GUARD_HOSTS": [],  # non-production hosts (ALLOWED_HOSTS syntax); empty = every host
     "INDEXING_GUARD_ROBOTS_TXT": True,  # serve "Disallow: /" while the guard is active
+    # --- headless data (see seo_suite/headless.py) ---
+    "HEADLESS_FIELDS": None,  # keys of to_data() / SeoMetadataView; None = headless.DEFAULT_FIELDS
+    # --- X-Robots-Tag header (see seo_suite/middleware.py) ---
+    "ROBOTS_HEADER_RULES": [],  # [{"pattern": r"^/downloads/", "robots": "noindex", "content_types": [...]}]
+    "ROBOTS_HEADER_FROM_METADATA": False,  # True: HTML pages also send their resolved robots as a header
     # --- purging tables that grow (seo_purge, maintenance.delete_in_batches) ---
     "PURGE_BATCH_SIZE": None,  # primary-key values per batch; None: 1,000 (500 on SQLite)
     "PURGE_SLEEP": None,  # seconds between batches; None: 0.05 (0.1 on SQLite)

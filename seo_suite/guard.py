@@ -29,11 +29,15 @@ from django.core.exceptions import DisallowedHost
 from django.utils.http import is_same_domain
 
 from .conf import get_settings
+from .robots import RobotsDirectives
 
 logger = logging.getLogger("seo_suite")
 
-#: The robots value forced on every page while the guard is active.
-GUARD_ROBOTS = "noindex, nofollow"
+#: The robots directives forced on every page while the guard is active.
+GUARD_DIRECTIVES = RobotsDirectives(index=False, follow=False)
+
+#: The same as a string: ``"noindex, nofollow"``.
+GUARD_ROBOTS = GUARD_DIRECTIVES.serialise()
 
 #: The robots.txt body served while the guard is active.
 GUARD_ROBOTS_TXT = "User-agent: *\nDisallow: /\n"

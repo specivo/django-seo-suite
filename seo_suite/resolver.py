@@ -50,8 +50,9 @@ class BaseResolver:
     * ``dispatch_resolved(finalized, context)`` - send ``seo_metadata_resolved``.
 
     ``resolve`` applies the indexing guard (``seo_suite.guard.apply_indexing_guard``)
-    after the cache step and again after the signal. A subclass that overrides
-    ``resolve`` itself must do the same.
+    after the cache step and again after the signal, and normalises ``robots``
+    after the signal (``FinalizedSeoMetadata.normalise_robots``). A subclass that
+    overrides ``resolve`` itself must do the same.
     """
 
     def resolve(self, context: Context) -> FinalizedSeoMetadata:
@@ -63,6 +64,8 @@ class BaseResolver:
         # caching, so per-request mutation by receivers never leaks into the
         # cached value (Django returns a fresh copy from cache.get).
         self.dispatch_resolved(finalized, context)
+        # A receiver may have set ``robots`` to a dict, a RobotsDirectives or a raw string.
+        finalized.normalise_robots()
         # Again, so a receiver that sets ``robots`` cannot undo the guard.
         apply_indexing_guard(finalized, context)
         return finalized
@@ -77,6 +80,8 @@ class BaseResolver:
             return self.compute(context)
         cached = cache_get(key)
         if cached is not None:
+            # An entry written before robots values were normalised (0.4.0).
+            cached.normalise_robots()
             return cached
         finalized = self.compute(context)
         cache_set(key, finalized)

@@ -142,7 +142,7 @@ class TestHostMode:
             assert indexing_blocked() is False
             finalized = SeoMetadata.partial(robots="index,follow").finalize()
             apply_indexing_guard(finalized, Context())
-        assert finalized.robots == "index,follow"
+        assert finalized.robots == "index, follow"
 
     def test_trailing_dot_host_is_blocked(self):
         # Django accepts "staging.example.com." as the listed host; so must the guard.
@@ -193,7 +193,7 @@ class TestRobotsMeta:
         with override_settings(SEO_SUITE=GUARD_ON):
             body = Client().get("/mixin/").content.decode()
         assert NOINDEX_META in body
-        assert "index,follow" not in body
+        assert "index, follow" not in body
 
     def test_context_processor_page_renders_noindex(self):
         with override_settings(SEO_SUITE=GUARD_ON):
@@ -202,14 +202,14 @@ class TestRobotsMeta:
 
     def test_guard_off_keeps_the_page_value(self):
         body = Client().get("/mixin/").content.decode()
-        assert '<meta name="robots" content="index,follow">' in body
+        assert '<meta name="robots" content="index, follow">' in body
 
     def test_host_mode_only_touches_listed_hosts(self):
         with override_settings(SEO_SUITE=GUARD_HOSTS, ALLOWED_HOSTS=["*"]):
             staging = Client().get("/mixin/", HTTP_HOST="staging.example.com").content.decode()
             production = Client().get("/mixin/", HTTP_HOST="www.example.com").content.decode()
         assert NOINDEX_META in staging
-        assert '<meta name="robots" content="index,follow">' in production
+        assert '<meta name="robots" content="index, follow">' in production
 
     def test_signal_receivers_see_the_guarded_value(self):
         from seo_suite.signals import seo_metadata_resolved
@@ -261,7 +261,7 @@ class TestGuardIsNotCached:
         with override_settings(SEO_SUITE=cache_on):
             second = resolver.resolve(Context(object=page, language="en"))
         assert second.title == "Original"  # served from the cache the guarded run filled
-        assert second.robots == "index,follow"
+        assert second.robots == "index, follow"
 
 
 # ---- robots.txt ---------------------------------------------------------------------

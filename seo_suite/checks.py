@@ -22,6 +22,13 @@ ID                        Level    Condition
 ``seo_suite.W030``        Warning  ``INDEXING_GUARD`` is ``True`` (only under ``check --deploy``)
 ``seo_suite.W031``        Warning  ``INDEXING_GUARD_HOSTS`` is set while the guard is off
 ``seo_suite.W032``        Warning  the guard is on but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
+``seo_suite.E031``        Error    a ``robots`` value in ``DEFAULTS`` / ``SITE_DEFAULTS`` is not a valid robots value
+``seo_suite.W033``        Warning  a settings ``robots`` value has directives with no effect in Google, or unknown ones
+``seo_suite.E045``        Error    ``HEADLESS_FIELDS`` is not ``None`` or a list of known keys, or has ``extra_head``
+``seo_suite.E032``        Error    ``ROBOTS_HEADER_RULES`` / ``ROBOTS_HEADER_FROM_METADATA`` malformed
+``seo_suite.W034``        Warning  a header rule matches every path (the whole site)
+``seo_suite.W035``        Warning  a header rule pattern starts with ``.*`` (slow on long paths, and redundant)
+``seo_suite.W036``        Warning  header settings are set but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
 ``seo_suite.E010``        Error    ``PURGE_BATCH_SIZE`` / ``PURGE_SLEEP`` / ``PURGE_ADMIN_MAX_SECONDS`` out of range
 ``seo_suite.E011``        Error    a purge target's retention, row cap or age field is not usable
 ``seo_suite.W010``        Warning  a purge target has neither a retention period nor a row cap
@@ -31,6 +38,7 @@ ID                        Level    Condition
 
 from __future__ import annotations
 
+import re
 from dataclasses import fields
 from typing import Any
 
@@ -421,6 +429,196 @@ def check_indexing_guard_deploy(app_configs=None, **kwargs) -> list[checks.Check
     ]
 
 
+# --- structured robots directives (E031, W033) -------------------------------------
+
+
+def _settings_robots_values() -> list[tuple[str, Any]]:
+    """``(label, value)`` for every ``robots`` key in ``DEFAULTS`` and ``SITE_DEFAULTS``."""
+    found: list[tuple[str, Any]] = []
+    defaults = _raw("DEFAULTS")
+    if isinstance(defaults, dict) and "robots" in defaults:
+        found.append(("SEO_SUITE['DEFAULTS']['robots']", defaults["robots"]))
+    site_defaults = _raw("SITE_DEFAULTS")
+    if isinstance(site_defaults, dict):
+        for site_id, layer in site_defaults.items():
+            if isinstance(layer, dict) and "robots" in layer:
+                found.append((f"SEO_SUITE['SITE_DEFAULTS'][{site_id!r}]['robots']", layer["robots"]))
+    return found
+
+
+def _robots_messages(label: str, value: Any) -> list[checks.CheckMessage]:
+    from django.core.exceptions import ValidationError
+
+    from .robots import RobotsDirectives
+
+    if value is None or value == "":
+        return []  # an explicit empty: no robots meta
+    try:
+        directives = RobotsDirectives.from_value(value)
+        directives.validate()
+    except (TypeError, ValueError, ValidationError) as exc:
+        reason = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        return [
+            checks.Error(
+                f"{label} = {value!r} is not a valid robots value ({reason}).",
+                hint="Use a string such as 'noindex, nofollow', a dict such as {'index': False}, "
+                "or a seo_suite.robots.RobotsDirectives.",
+                id="seo_suite.E031",
+            )
+        ]
+    odd = [*directives.ineffective, *directives.unknown]
+    if not odd:
+        return []
+    return [
+        checks.Warning(
+            f"{label} has robots directives that Google ignores or that no major search engine documents: "
+            f"{', '.join(odd)}.",
+            hint="noarchive and nocache are still read by Bing; noodp, noydir and nositelinkssearchbox are retired. "
+            "Remove the others, or silence seo_suite.W033 if you need them for another crawler.",
+            id="seo_suite.W033",
+        )
+    ]
+
+
+def check_robots_values(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E031 / W033: ``robots`` values in the settings must parse; flag ineffective and unknown tokens."""
+    messages: list[checks.CheckMessage] = []
+    for label, value in _settings_robots_values():
+        messages.extend(_robots_messages(label, value))
+    return messages
+
+
+# --- headless data (E045) --------------------------------------------------------------
+
+
+def check_headless_fields(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E045: ``HEADLESS_FIELDS`` must be ``None`` or a list/tuple of known keys; never ``extra_head``."""
+    from .headless import _NEVER_EXPOSED, FIELDS
+
+    value = _raw("HEADLESS_FIELDS")
+    if value is None:
+        return []
+    hint = f"Use None (the default keys) or a list of: {', '.join(FIELDS)}."
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        return [
+            checks.Error(
+                f"SEO_SUITE['HEADLESS_FIELDS'] = {value!r} is not a list; the default keys are served instead.",
+                hint=hint,
+                id="seo_suite.E045",
+            )
+        ]
+    bad = [name for name in value if name != "version" and (name not in FIELDS or name in _NEVER_EXPOSED)]
+    if not bad:
+        return []
+    return [
+        checks.Error(
+            f"SEO_SUITE['HEADLESS_FIELDS'] names keys that are unknown or never exposed: "
+            f"{', '.join(map(repr, bad))}. They are left out.",
+            hint=hint + " extra_head holds HTML and is never exposed.",
+            id="seo_suite.E045",
+        )
+    ]
+# --- X-Robots-Tag header (E032, W034) ---------------------------------------------
+
+
+def check_robots_header_settings(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E032: ``ROBOTS_HEADER_RULES`` and ``ROBOTS_HEADER_FROM_METADATA`` must be usable.
+
+    A bad rule is skipped at run time (logged), so it would otherwise fail silently.
+    """
+    from .robots_header import rule_errors
+
+    hint = (
+        "Each rule is a dict: {'pattern': r'^/downloads/', 'robots': 'noindex', "
+        "'content_types': ['application/pdf']} (content_types is optional)."
+    )
+    messages: list[checks.CheckMessage] = []
+    from_metadata = _raw("ROBOTS_HEADER_FROM_METADATA")
+    if not isinstance(from_metadata, bool):
+        messages.append(
+            checks.Error(
+                f"SEO_SUITE['ROBOTS_HEADER_FROM_METADATA'] = {from_metadata!r} is not a bool.",
+                hint="Use True or False; only True turns the header on for HTML pages.",
+                id="seo_suite.E032",
+            )
+        )
+    rules = _raw("ROBOTS_HEADER_RULES")
+    if not isinstance(rules, (list, tuple)):
+        messages.append(
+            checks.Error(
+                f"SEO_SUITE['ROBOTS_HEADER_RULES'] = {rules!r} is not a list of rules.", hint=hint, id="seo_suite.E032"
+            )
+        )
+        return messages
+    for position, rule in enumerate(rules):
+        errors = rule_errors(rule)
+        if errors:
+            messages.append(
+                checks.Error(
+                    f"SEO_SUITE['ROBOTS_HEADER_RULES'][{position}] is skipped: {'; '.join(errors)}.",
+                    hint=hint,
+                    id="seo_suite.E032",
+                )
+            )
+    return messages
+
+
+def _site_wide_rule(rule: Any) -> bool:
+    """A usable rule whose pattern matches ``/`` and an arbitrary path, not narrowed away from HTML."""
+    from .robots_header import rule_errors
+
+    if rule_errors(rule) or not all(re.search(rule["pattern"], probe) for probe in _SITE_WIDE_PROBES):
+        return False
+    types = {entry.strip().lower() for entry in rule.get("content_types") or ()}
+    return not types or bool(types & {"text/html", "text/*"})
+
+
+_LEADING_ANY = re.compile(r"^\^?\(?(\?:)?\.\*")
+# Paths a site-wide pattern matches: the home page and one nobody would target.
+_SITE_WIDE_PROBES = ("/", "/seo-suite-probe/x.y")
+
+
+def check_robots_header_config(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W034 / W035 / W036: a rule covering the whole site, a leading ``.*``; settings without the middleware."""
+    from .robots_header import rule_errors
+
+    rules = _raw("ROBOTS_HEADER_RULES")
+    rules = list(rules) if isinstance(rules, (list, tuple)) else []
+    messages = [
+        checks.Warning(
+            f"SEO_SUITE['ROBOTS_HEADER_RULES'][{position}] (pattern {rule['pattern']!r}) matches every path, "
+            "so it sends its X-Robots-Tag on every page of the site.",
+            hint="Anchor the pattern to the paths it is for, e.g. r'^/downloads/'. To keep a whole "
+            "non-production site out of search results use INDEXING_GUARD instead.",
+            id="seo_suite.W034",
+        )
+        for position, rule in enumerate(rules)
+        if _site_wide_rule(rule)
+    ]
+    messages.extend(
+        checks.Warning(
+            f"SEO_SUITE['ROBOTS_HEADER_RULES'][{position}] (pattern {rule['pattern']!r}) starts with '.*'. "
+            "Patterns are searched anywhere in the path, so it adds nothing, and its cost grows with the "
+            "square of the path length, which visitors choose.",
+            hint="Drop the leading '.*' (and the '^' before it), or anchor the pattern to a prefix "
+            "such as r'^/downloads/'.",
+            id="seo_suite.W035",
+        )
+        for position, rule in enumerate(rules)
+        if not rule_errors(rule) and _LEADING_ANY.match(rule["pattern"])
+    )
+    if (rules or _raw("ROBOTS_HEADER_FROM_METADATA") is True) and not _has_robots_tag_middleware():
+        messages.append(
+            checks.Warning(
+                "ROBOTS_HEADER_RULES or ROBOTS_HEADER_FROM_METADATA is set but RobotsTagMiddleware is not "
+                "in MIDDLEWARE, so no X-Robots-Tag header is sent from them.",
+                hint=f"Add {_ROBOTS_TAG_MIDDLEWARE!r} to MIDDLEWARE.",
+                id="seo_suite.W036",
+            )
+        )
+    return messages
+
+
 # --- purging tables that grow (E010, E011, W010) ---
 
 
@@ -538,6 +736,11 @@ ALL_CHECKS = (
     check_default_schema_profiles,
     check_indexing_guard_types,
     check_indexing_guard_config,
+    check_robots_values,
+    check_headless_fields,
+    # X-Robots-Tag header
+    check_robots_header_settings,
+    check_robots_header_config,
     # purging tables that grow
     check_purge_settings,
     check_purge_targets,
