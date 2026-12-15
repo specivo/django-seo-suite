@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import normalise
-from .regex import compile_pattern, pattern_problem, template_problem
+from .regex import MAX_REGEX_PATH, pattern_problem, safe_pattern, template_problem
 
 WINDOW = 2000
 _REDIRECTS = (301, 302, 307, 308)
@@ -201,13 +201,14 @@ def _check_graph(exact: list[_Rule], site: int | None, report: CheckReport) -> N
 
 
 def _check_regex(exact: list[_Rule], regex: list[_Rule], report: CheckReport, budget: _Budget) -> None:
-    compiled = [(rule, compile_pattern(rule.source)) for rule in regex]
+    # Only patterns the heuristic accepts run here, as at request time (stored ones may predate it).
+    compiled = [(rule, safe_pattern(rule.source)) for rule in regex]
     compiled = [(rule, pattern) for rule, pattern in compiled if pattern is not None]
     for rule, pattern in compiled:
-        if rule.path and "\\" not in rule.target and pattern.fullmatch(rule.path):
+        if rule.path and len(rule.path) <= MAX_REGEX_PATH and "\\" not in rule.target and pattern.fullmatch(rule.path):
             report.add("error", [rule.id], f"regex rule {rule.id} redirects to {rule.target}, which it matches again")
     sources = {r.source for r in exact}
-    targets = sorted({r.path for r in exact if r.path and r.path not in sources})
+    targets = sorted({r.path for r in exact if r.path and r.path not in sources and len(r.path) <= MAX_REGEX_PATH})
     for index, path in enumerate(targets):
         if index % 200 == 0 and budget.spent():
             report.partial = True

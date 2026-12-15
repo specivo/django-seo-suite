@@ -15,7 +15,11 @@ time when :func:`pattern_problem` finds a shape that can backtrack:
   (``[^/]*[^/]*``, ``\\w+\\d*``, also with ``?`` parts between them);
 - more than :data:`MAX_WIDE_REPEATS` wide repeats (``*``, ``+``, ``{n,}``, or a
   range wider than :data:`WIDE_SPAN`), whatever characters they match;
-- narrow repeats (``?``, ``{1,4}``) whose combinations exceed :data:`MAX_NARROW_PRODUCT`.
+- narrow repeats (``?``, ``{1,4}``) and alternatives (``a|aa``) whose combinations
+  exceed :data:`MAX_NARROW_PRODUCT` (:data:`MAX_NARROW_PRODUCT_WITH_WIDE` next to a wide repeat).
+
+A repeated group that starts with a literal its inner repeats cannot match, as
+in ``(?:/[^/]+)+``, splits at that literal and is allowed.
 
 With at most two wide repeats, the worst case is quadratic in the path length,
 and the path is at most :data:`MAX_REGEX_PATH` characters. The heuristic is
@@ -46,8 +50,10 @@ MAX_REGEX_PATH = 512
 WIDE_SPAN = 8
 #: Wide repeats allowed in one pattern: two keep the worst case quadratic.
 MAX_WIDE_REPEATS = 2
-#: Largest product of (span + 1) over the narrow repeats of one pattern.
+#: Largest product of (span + 1) over the narrow repeats, times the alternatives, of one pattern.
 MAX_NARROW_PRODUCT = 1024
+#: The same limit for a pattern that also has a wide repeat.
+MAX_NARROW_PRODUCT_WITH_WIDE = 64
 
 _MAXREPEAT = _sre_constants.MAXREPEAT
 _REPEATS = {"MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"}
@@ -183,11 +189,35 @@ def _branches_overlap(branches) -> bool:
     return len(set(firsts)) != len(firsts)
 
 
+_SINGLE_CHAR = {"LITERAL", "NOT_LITERAL", "ANY", "IN"}
+
+
+def _delimiter(body):
+    """The literal character a repeated body starts with, or ``None``."""
+    for item in body:
+        if _op(item) == "AT":
+            continue
+        if _op(item) == "SUBPATTERN":
+            return _delimiter(item[1][-1])
+        return chr(item[1]) if _op(item) == "LITERAL" else None
+    return None
+
+
+def _separated(inner, delimiter: str | None) -> bool:
+    """``inner`` repeats one character class that cannot match ``delimiter``: iterations
+    split at the delimiter, so ``(?:/[^/]+)+`` stays linear."""
+    body = inner[1][2]
+    if delimiter is None or len(body) != 1 or _op(body[0]) not in _SINGLE_CHAR:
+        return False
+    return delimiter not in _first_chars(body)
+
+
 def _repeat_problem(item) -> str | None:
     if item[1][1] <= 1:
         return None
+    delimiter = _delimiter(item[1][2])
     for inner in _walk(item[1][2]):
-        if _is_variable_repeat(inner):
+        if _is_variable_repeat(inner) and not _separated(inner, delimiter):
             return _("a repeated group contains another variable repeat, as in (a+)+")
         if _op(inner) == "BRANCH" and _branches_overlap(inner[1][1]):
             return _("a repeated group contains alternatives that may start alike, as in (a|ab)*")
@@ -219,18 +249,31 @@ def _sequence_overlaps(sequence) -> bool:
     return False
 
 
-def _size_problem(repeats) -> str | None:
+def _alternatives(parsed) -> int:
+    """How many ways the alternations outside repeats can combine."""
+    product = 1
+    for item in _walk(parsed):
+        if _op(item) == "BRANCH":
+            product *= max(1, len(item[1][1]))
+        elif _op(item) == "GROUPREF_EXISTS":
+            product *= 2
+    return product
+
+
+def _size_problem(repeats, alternatives: int = 1) -> str | None:
     wide = [item for item in repeats if _span(item) > WIDE_SPAN]
     if len(wide) > MAX_WIDE_REPEATS:
         return _(
             "more than %(count)s open-ended repeats (*, +, {n,} or a range wider than %(span)s); "
             "match fixed parts literally or use bounded ranges"
         ) % {"count": MAX_WIDE_REPEATS, "span": WIDE_SPAN}
-    product = 1
+    product = alternatives
     for item in repeats:
         if _span(item) <= WIDE_SPAN:
             product *= _span(item) + 1
-    if product > MAX_NARROW_PRODUCT:
+    # Every combination of the narrow parts can be retried at every split of the wide ones.
+    limit = MAX_NARROW_PRODUCT_WITH_WIDE if wide else MAX_NARROW_PRODUCT
+    if product > limit:
         return _("too many optional or ranged parts (?, {m,n}) in one pattern")
     return None
 
@@ -244,7 +287,7 @@ def _structure_problem(parsed) -> str | None:
             if problem:
                 return problem
     repeats = [item for item in _walk(parsed) if _is_variable_repeat(item)]
-    return _adjacent_problem(parsed) or _size_problem(repeats)
+    return _adjacent_problem(parsed) or _size_problem(repeats, _alternatives(parsed))
 
 
 def pattern_problem(pattern: str) -> str | None:
@@ -323,6 +366,16 @@ def compile_pattern(pattern: str) -> re.Pattern | None:
         return re.compile(pattern)
     except (re.error, RecursionError, OverflowError):
         return None
+
+
+@lru_cache(maxsize=1024)
+def safe_pattern(pattern: str) -> re.Pattern | None:
+    """The compiled pattern if the current heuristic accepts it, else ``None``.
+
+    Stored rows are checked again here: rows written by ``bulk_create`` or saved
+    under an older, looser heuristic must not run on visitor paths either.
+    """
+    return None if pattern_problem(pattern) else compile_pattern(pattern)
 
 
 def expand_target(found: re.Match, target: str) -> str | None:

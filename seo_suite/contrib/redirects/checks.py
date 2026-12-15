@@ -74,10 +74,15 @@ def check_regex_rows(app_configs=None, databases=None, **kwargs) -> list[checks.
     """W022: enabled regex rules are kept but ignored while ``REDIRECTS_REGEX`` is off."""
     if not databases or _raw("REDIRECTS_REGEX") is True:
         return []
+    from django.db import router
+
     from .models import Redirect
 
+    alias = router.db_for_read(Redirect)
+    if alias not in databases:
+        return []
     try:
-        count = Redirect.objects.filter(match_type=Redirect.REGEX, enabled=True).count()
+        count = Redirect.objects.using(alias).filter(match_type=Redirect.REGEX, enabled=True).count()
     except Exception:  # noqa: BLE001 - table not migrated yet, database down
         return []
     if not count:

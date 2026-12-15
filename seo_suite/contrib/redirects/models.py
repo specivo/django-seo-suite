@@ -9,9 +9,10 @@ MySQL and MariaDB included, which ignore conditional unique constraints.
 
 ``match_key``, ``site_scope`` and ``target_key`` are derived columns:
 :meth:`Redirect.compute_keys` sets them. ``save()`` and the manager's
-``bulk_create()`` call it; ``update(site_id=...)`` writes ``site_scope`` too, and
-``update(target=...)`` writes ``target_key``; ``update()`` refuses ``source``,
-``match_type`` and ``language``, which the match key derives from (use ``save()``). A check
+``bulk_create()`` and ``bulk_update()`` call it; ``update(site_id=...)`` and
+``update(target=...)`` write ``site_scope`` and ``target_key``; ``update()``
+refuses ``source``, ``match_type`` and ``language``, which the match key derives
+from (use ``save()`` or ``bulk_update()``). A check
 constraint refuses a ``site_scope`` that disagrees with ``site_id``.
 """
 
@@ -38,25 +39,27 @@ def check_constraint(condition: Q, name: str) -> models.CheckConstraint:
 KEY_SOURCES = frozenset({"source", "match_type", "language"})
 
 
+DERIVED = ("match_key", "site_scope", "target_key")
+
+
 class RedirectQuerySet(models.QuerySet):
-    """Keeps the derived columns in step on bulk writes."""
+    """Keeps the derived columns (:data:`DERIVED`) in step on bulk writes."""
 
     def update(self, **kwargs):
-        stale = KEY_SOURCES & kwargs.keys()
-        if stale:
-            raise ValueError(
-                f"update() cannot change {', '.join(sorted(stale))}: the lookup keys derive from them; use save()"
-            )
+        if "match_key" not in kwargs:  # bulk_update() passes the keys it computed
+            stale = KEY_SOURCES & kwargs.keys()
+            if stale:
+                raise ValueError(
+                    f"update() cannot change {', '.join(sorted(stale))}: the lookup keys derive from them; use save()"
+                )
         if "target" in kwargs and "target_key" not in kwargs:
             if hasattr(kwargs["target"], "resolve_expression"):
                 raise ValueError("update(target=<expression>) is not supported; use save()")
             kwargs["target_key"] = normalise.target_key(kwargs["target"])
         if "site_id" in kwargs and "site_scope" not in kwargs:
-            site_id = kwargs["site_id"]
-            if hasattr(site_id, "resolve_expression"):
+            if hasattr(kwargs["site_id"], "resolve_expression"):
                 raise ValueError("update(site_id=<expression>) is not supported; use save()")
-            # site_scope first: MySQL and MariaDB assign the SET list left to right.
-            kwargs = {"site_scope": normalise.site_scope(site_id), **kwargs}
+            kwargs["site_scope"] = normalise.site_scope(kwargs["site_id"])
         return super().update(**kwargs)
 
     update.alters_data = True
@@ -65,9 +68,27 @@ class RedirectQuerySet(models.QuerySet):
         objs = list(objs)
         for obj in objs:
             obj.compute_keys()
+        if kwargs.get("update_fields"):
+            kwargs["update_fields"] = _with_derived(kwargs["update_fields"])
         return super().bulk_create(objs, *args, **kwargs)
 
     bulk_create.alters_data = True
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        objs = list(objs)
+        for obj in objs:
+            obj.compute_keys()
+        return super().bulk_update(objs, _with_derived(fields), batch_size=batch_size)
+
+    bulk_update.alters_data = True
+
+
+def _with_derived(fields) -> list[str]:
+    """``fields`` plus the derived columns when it writes a column they come from."""
+    fields = list(fields)
+    if set(fields) & (KEY_SOURCES | {"target", "site_id"}):
+        fields += [name for name in DERIVED if name not in fields]
+    return fields
 
 
 class Redirect(models.Model):

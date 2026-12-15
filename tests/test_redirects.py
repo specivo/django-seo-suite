@@ -684,7 +684,8 @@ class TestValidation:
     def test_save_costs_bounded_queries(self, django_assert_max_num_queries):
         for i in range(MAX_HOPS - 1):
             rule(f"/h{i}", target=f"/h{i + 1}")
-        with django_assert_max_num_queries(MAX_HOPS + 1):
+        # duplicate check, one query per hop, and two to list the finer scopes
+        with django_assert_max_num_queries(MAX_HOPS + 3):
             validate_rule(build(source="/start", target="/h0"))
 
     def test_editing_a_rule_ignores_its_old_self(self):
@@ -973,3 +974,83 @@ class TestReviewFixes:
             with bulk_changes():
                 Redirect.objects.all().delete()
         assert len(callbacks) == 1
+
+
+class TestCodeReviewFixes:
+    def test_alternations_between_wide_repeats_refused(self):
+        from seo_suite.contrib.redirects.regex import pattern_problem
+
+        assert pattern_problem(r"^/[^/]*" + "(?:a|aa|aaa)" * 13 + r"[^/]*c$")
+        assert pattern_problem(r"^/[^/]*" + "(?:a|aa)" * 12 + r"[^/]*c$")
+
+    def test_delimited_repeats_allowed(self):
+        from seo_suite.contrib.redirects.regex import pattern_problem
+
+        assert pattern_problem(r"/shop(?:/[^/]+){2}") is None
+        assert pattern_problem(r"/docs(/[a-z0-9-]+)+") is None
+        assert pattern_problem(r"/(?:/.+)+x")  # the inner repeat can match the delimiter
+
+    def test_stored_refused_regex_is_not_run(self, caplog):
+        Redirect.objects.bulk_create([Redirect(source=r"/(?:[^/]*){20}x", target="/n/", match_type="regex")])
+        with seo_suite(**REGEX_ON), caplog.at_level(logging.WARNING, logger="seo_suite"):
+            assert match("/" + "a" * 100, None) is None
+        assert "refused by the pattern check" in caplog.text
+
+    def test_stored_unusable_exact_target_is_not_served(self, client):
+        Redirect.objects.bulk_create(
+            [Redirect(source="/evil", target="//evil.example/x"), Redirect(source="/empty", target="")]
+        )
+        assert client.get("/evil").status_code == 404
+        assert client.get("/empty").status_code == 404
+
+    def test_bulk_update_keeps_keys(self):
+        r = rule("/a", target="/b")
+        r.source, r.target, r.site_id = "/c/", "/d", 3
+        Redirect.objects.bulk_update([r], ["source", "target", "site_id"])
+        r.refresh_from_db()
+        assert (r.source, r.site_scope) == ("/c", 3)
+        assert r.target_key == normalise.target_key("/d")
+        assert match("/c", 3).target == "/d"
+
+    def test_bulk_create_upsert_updates_target_key(self):
+        rule("/a", target="/b")
+        Redirect.objects.bulk_create(
+            [Redirect(source="/a", target="/z")],
+            update_conflicts=True,
+            unique_fields=["match_key", "site_scope"],
+            update_fields=["target"],
+        )
+        assert Redirect.objects.get().target_key == normalise.target_key("/z")
+
+    @pytest.mark.parametrize("order", ["site_first", "all_first"])
+    def test_loop_through_a_site_rule_refused_in_both_orders(self, order):
+        if order == "site_first":
+            rule("/b", target="/a", site_id=1)
+            new = build(source="/a", target="/b")
+        else:
+            rule("/a", target="/b")
+            new = build(source="/b", target="/a", site_id=1)
+        assert "target" in validate_rule(new).errors
+
+    def test_loop_through_a_language_rule_refused(self):
+        rule("/b", target="/a", language="en")
+        assert "target" in validate_rule(build(source="/a", target="/b")).errors
+
+    def test_shadowed_scope_is_not_a_loop(self):
+        rule("/a", target="/elsewhere", site_id=1)  # site 1 never reaches the new rule
+        rule("/b", target="/a", site_id=1)
+        assert validate_rule(build(source="/a", target="/b")).ok
+
+    def test_non_utf8_source_refused(self):
+        assert "source" in validate_rule(build(source="/caf%FF", target="/n/")).errors
+
+    def test_regex_that_cannot_match_warns(self):
+        result = validate_rule(build(source=r"/blog/(.*)/$", target=r"/n/\1", match_type="regex"))
+        assert result.ok and result.warnings
+
+    def test_enable_action_touches_updated_at(self, superuser_client):
+        r = rule("/a", enabled=False)
+        before = r.updated_at
+        superuser_client.post(ADMIN, {"action": "enable_rules", "_selected_action": [r.pk]})
+        r.refresh_from_db()
+        assert r.updated_at > before

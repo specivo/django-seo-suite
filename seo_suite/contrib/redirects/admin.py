@@ -12,6 +12,7 @@ import time
 from django.apps import apps
 from django.contrib import admin, messages
 from django.db import router
+from django.utils import timezone
 from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
@@ -119,7 +120,12 @@ class RedirectAdmin(admin.ModelAdmin):
     # --- actions --------------------------------------------------------------
 
     def _set_enabled(self, request, queryset, enabled: bool) -> int:
-        updated = self._editable(request, queryset).exclude(enabled=enabled).update(enabled=enabled)
+        # updated_at too: flatten's conditional write then sees that a hop changed
+        updated = (
+            self._editable(request, queryset)
+            .exclude(enabled=enabled)
+            .update(enabled=enabled, updated_at=timezone.now())
+        )
         if updated:
             invalidate_redirects(using=router.db_for_write(Redirect))
         return updated

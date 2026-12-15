@@ -41,7 +41,8 @@ def normalise_path(path: str) -> str:
     - One leading slash; repeated slashes are collapsed.
     - Canonical percent-encoding: decoded, then encoded again with a fixed safe set,
       so ``/caf%c3%a9``, ``/caf%C3%A9`` and ``/café`` are one path. Bytes that are
-      not UTF-8 survive unchanged (``%FF`` stays ``%FF``).
+      not UTF-8 keep their escape (``%FF``), but no request can reach such a source:
+      Django re-escapes them in ``path_info``, so validation refuses them.
     - The trailing slash is removed, except on ``/`` itself, so ``/a/`` and ``/a`` match one rule.
     - Case is kept: ``/About`` and ``/about`` are different paths.
     """

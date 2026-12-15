@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from ...cache import redirect_lookup, safe_redirects_generation
 from ...conf import get_settings
 from . import normalise
-from .regex import MAX_REGEX_PATH, compile_pattern, expand_target
+from .regex import MAX_REGEX_PATH, expand_target, safe_pattern
 
 logger = logging.getLogger("seo_suite")
 
@@ -131,10 +131,26 @@ def match(path: str, site_id: int | None, language: str | None = None) -> Redire
         generation=generation,
     )
     if rule is not None:
-        return _to_match(rule, rule.target)
+        return _exact_result(rule)
     if get_settings().get("REDIRECTS_REGEX"):
         return _regex_match(path, site_id, language, generation)
     return None
+
+
+_REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
+_USABLE_KINDS = frozenset({normalise.TARGET_INTERNAL, normalise.TARGET_EXTERNAL})
+
+
+def _exact_result(rule: Rule) -> RedirectMatch | None:
+    """The match of a stored exact rule, unless its target cannot be served safely.
+
+    ``save()`` validates targets, but rows written by ``bulk_create``, raw SQL or
+    an import may hold ``//evil.example`` or nothing; those answer 404.
+    """
+    if rule.status in _REDIRECT_STATUSES and normalise.target_kind(rule.target) not in _USABLE_KINDS:
+        _log_throttled(("target", rule.id), "seo_suite: redirect %s has an unusable target; answering 404", rule.id)
+        return None
+    return _to_match(rule, rule.target)
 
 
 def _to_match(rule: Rule, target: str) -> RedirectMatch:
@@ -222,20 +238,30 @@ def regex_rules(generation: int | None = None) -> tuple:
     global _memo
     if generation is None:
         generation = safe_redirects_generation()
-    if _fresh(_memo, generation, time.monotonic()):
-        return _memo.rules
+    memo = _memo  # read once: another thread may replace or reset it
+    if _fresh(memo, generation, time.monotonic()):
+        return memo.rules
     with _memo_lock:
         now = time.monotonic()
-        if _fresh(_memo, generation, now):  # another thread reloaded it meanwhile
-            return _memo.rules
+        memo = _memo
+        if _fresh(memo, generation, now):  # another thread reloaded it meanwhile
+            return memo.rules
         rules = redirect_lookup(("regex",), _query_regex_rules, generation=generation) or []
         compiled = []
         for rule in rules:
-            pattern = compile_pattern(rule.source)
-            if pattern is not None:
-                compiled.append((rule, pattern))
-        _memo = _RegexMemo(generation, now, tuple(compiled))
-        return _memo.rules
+            pattern = safe_pattern(rule.source)
+            if pattern is None:
+                _log_throttled(
+                    ("refused", rule.id),
+                    "seo_suite: regex redirect %s is refused by the pattern "
+                    "check and is skipped; run seo_redirects check",
+                    rule.id,
+                )
+                continue
+            compiled.append((rule, pattern))
+        memo = _RegexMemo(generation, now, tuple(compiled))
+        _memo = memo
+        return memo.rules
 
 
 def _applies(rule: Rule, site_id: int | None, language: str) -> bool:
