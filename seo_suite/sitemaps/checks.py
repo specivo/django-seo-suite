@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import unquote
 
 from django.core import checks
 
@@ -231,7 +230,7 @@ def _outside_index_folder(config) -> list[checks.CheckMessage]:
 
 def check_hidden_robots(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
     """E047: no ``ROBOTS_SITEMAP_URLS`` entry may point at a hidden sitemap."""
-    from .hidden import hidden_sitemaps, mentions_hidden
+    from .hidden import hidden_sitemaps, reveals_hidden
 
     config = hidden_sitemaps()
     entries = _raw("ROBOTS_SITEMAP_URLS")
@@ -244,5 +243,5 @@ def check_hidden_robots(app_configs=None, **kwargs) -> list[checks.CheckMessage]
             id="seo_suite.E047",
         )
         for number, entry in enumerate(entries, start=1)
-        if isinstance(entry, str) and mentions_hidden(unquote(entry), config)
+        if isinstance(entry, str) and reveals_hidden(entry, config)
     ]

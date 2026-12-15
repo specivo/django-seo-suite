@@ -89,6 +89,8 @@ DEFAULTS: dict[str, Any] = {
     # --- upgrade safety: output 0.4.0 did not produce is opt-in ---
     "ROBOTS_NORMALISE": False,  # True: robots strings are written normalised ("index,follow" -> "index, follow")
     "SITEMAP_PAGE_SIZE": None,  # URLs per SeoSitemap page; None: Django's 50,000 (10,000 suits shared hosts)
+    # --- IndexNow (see seo_suite/indexnow/) ---
+    "INDEXNOW": {},  # {"KEY": "<8-128 of A-Za-z0-9->", "ENDPOINT": "indexnow", ...}; {} or no KEY = off
 }
 
 # Paths the 404 log skips by default: scanner probes for software the site does

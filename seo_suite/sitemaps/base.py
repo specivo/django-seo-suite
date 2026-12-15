@@ -71,6 +71,7 @@ from .entries import SitemapImage, collect_images, is_signed_url
 from .exclude import exclude_patterns, is_excluded
 from .lastmod import LASTMOD_FIELD_NAMES, clean_lastmod, default_lastmod_field, latest, latest_in_queryset
 from .paging import SectionPages, keyset_source, page_rows, scan_pages
+from .videos import collect_videos
 
 logger = logging.getLogger("seo_suite")
 
@@ -235,8 +236,27 @@ class SeoSitemap(Sitemap):
         """Whether ``url`` (absolute) may be published. Default: it carries no storage or CDN signature."""
         return not is_signed_url(url)
 
+    def videos(self, item):
+        """Videos of ``item``'s page: :class:`~seo_suite.sitemaps.videos.SitemapVideo` objects or mappings.
+
+        Opt-in: the default lists no video, and no attribute is read. Return
+        only the publisher's own videos whose watch page is this item's page.
+        A video without a thumbnail, title, description, or a usable
+        ``content_loc`` or ``player_loc`` is left out with a warning. Read
+        related rows from :attr:`entry_prefetch_related` or
+        :meth:`prefetch_entries`, never with a query per item.
+        """
+        return ()
+
+    def is_stable_video_url(self, url: str) -> bool:
+        """Whether a video, player or thumbnail ``url`` (absolute) may be published.
+
+        Default: :meth:`is_stable_image_url`, so one override covers both.
+        """
+        return self.is_stable_image_url(url)
+
     def prefetch_entries(self, items: list) -> None:
-        """Load what :meth:`images` reads for the listed ``items`` of one page, in a few queries.
+        """Load what :meth:`images` and :meth:`videos` read for the listed ``items`` of one page.
 
         Called once per page with the items that are listed (after every
         exclusion). The default runs ``prefetch_related_objects(items,
@@ -312,6 +332,24 @@ class SeoSitemap(Sitemap):
         token = _RUN.set(_Run(self, domain, self.get_seo_site_id(site)))
         try:
             return self._seo_entries(self._seo_page_items(page, bounds))
+        finally:
+            _RUN.reset(token)
+
+    def _seo_listed_locations(self, items: list, site, protocol=None) -> list[tuple[Any, str]] | None:
+        """``(item, absolute URL)`` of every listed candidate of ``items`` (IndexNow).
+
+        The same rules as a page (``include_item``, ``SITEMAP_EXCLUDE``, noindex,
+        cross-host canonical); ``items`` are not checked against ``items()``.
+        ``None`` while the indexing guard is on for the sitemap's domain.
+        """
+        domain = self.get_domain(site)
+        if indexing_blocked(host=domain):
+            return None
+        token = _RUN.set(_Run(self, domain, self.get_seo_site_id(site)))
+        try:
+            entries = [entry for entry in self._seo_entries(list(items)) if entry.excluded is None]
+            scheme = self.get_protocol(protocol or "https")  # Django 4.2 would default to http
+            return [(entry.item, f"{scheme}://{domain}{self._location(entry.django_item)}") for entry in entries]
         finally:
             _RUN.reset(token)
 
@@ -544,12 +582,17 @@ class SeoSitemap(Sitemap):
         return clean_lastmod(value) if self.lastmod_cleanup else value
 
     # -- extra entries inside <url> (images; video and news reuse the step) ----------
-    #: URL-dict key -> ``collect(sitemap, item, protocol, domain) -> list`` for each entry kind;
-    #: the key's namespace is in ``entries.ENTRY_NAMESPACES``.
-    _seo_entry_collectors = (("images", collect_images),)
+    #: URL-dict key -> ``collect(sitemap, item, protocol, domain, location) -> list`` for each
+    #: entry kind (``location``: the URL's ``<loc>``); the key's namespace is in
+    #: ``entries.ENTRY_NAMESPACES``.
+    _seo_entry_collectors = (
+        ("images", collect_images),
+        # video entries
+        ("videos", collect_videos),
+    )
 
     def _seo_add_entries(self, urls: list[dict], entries: list[_Entry], protocol: str, domain: str) -> None:
-        """Add the extension entries (``images``) to the URL dicts, after one batched prefetch."""
+        """Add the extension entries (``images``, ``videos``) to the URL dicts, after one batched prefetch."""
         items = list({self._seo_item_key(entry.item): entry.item for entry in entries}.values())
         try:
             self.prefetch_entries(items)
@@ -558,7 +601,7 @@ class SeoSitemap(Sitemap):
         for url, entry in zip(urls, entries, strict=True):
             with _language(entry.lang):
                 for key, collect in self._seo_entry_collectors:
-                    url[key] = collect(self, entry.item, protocol, domain)
+                    url[key] = collect(self, entry.item, protocol, domain, url["location"])
 
     def _seo_kept_languages(self, entries: list[_Entry]) -> dict:
         if not (self.i18n and self.alternates):

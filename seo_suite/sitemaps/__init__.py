@@ -15,6 +15,9 @@ Public names (SemVer):
   ``entry_prefetch_related``, ``prefetch_entries(items)``, ``is_stable_image_url(url)``,
   ``seo_metadata(item)``; :class:`SitemapImage`, :class:`UnstableImageURL`, :func:`is_signed_url`,
   ``IMAGE_NAMESPACE``, ``MAX_IMAGES_PER_URL``.
+* Videos (``seo_suite.sitemaps.videos``), opt-in: ``SeoSitemap.videos(item)``,
+  ``is_stable_video_url(url)``; :class:`SitemapVideo`, :class:`UnstableVideoURL`,
+  ``VIDEO_NAMESPACE``, ``MAX_DESCRIPTION_LENGTH``, ``MIN_DURATION``, ``MAX_DURATION``, ``MAX_VIDEOS_PER_URL``.
 * The templates ``seo_suite/sitemap.xml`` (context ``urlset``, ``namespaces``) and
   ``seo_suite/sitemap_index.xml`` (``sitemaps`` with ``location``, ``last_mod``). URL dicts
   may gain keys in later releases (image, video and news entries).
@@ -56,3 +59,24 @@ from .entries import (  # noqa: E402
 )
 
 __all__ += ["IMAGE_NAMESPACE", "MAX_IMAGES_PER_URL", "SitemapImage", "UnstableImageURL", "is_signed_url"]
+
+# Videos (0.5.0).
+from .entries import VIDEO_NAMESPACE  # noqa: E402
+from .videos import (  # noqa: E402
+    MAX_DESCRIPTION_LENGTH,
+    MAX_DURATION,
+    MAX_VIDEOS_PER_URL,
+    MIN_DURATION,
+    SitemapVideo,
+    UnstableVideoURL,
+)
+
+__all__ += [
+    "MAX_DESCRIPTION_LENGTH",
+    "MAX_DURATION",
+    "MAX_VIDEOS_PER_URL",
+    "MIN_DURATION",
+    "SitemapVideo",
+    "UnstableVideoURL",
+    "VIDEO_NAMESPACE",
+]

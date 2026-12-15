@@ -853,3 +853,17 @@ def test_error_reports_mask_the_secret(hide_articles):
 
     shown = SafeExceptionReporterFilter().get_safe_settings()["SEO_SUITE"]["SITEMAP_HIDDEN"]
     assert SECRET not in str(shown)
+
+
+# --- shared decoding rules (reveals_hidden: robots.txt form, E047, IndexNow) ---
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"Disallow: /%25{ord(SECRET[0]):X}{SECRET[1:]}/",  # double-encoded
+        f"Disallow: /{SECRET.upper()}/",  # another case
+        f"Sitemap: https://example.com/page?u=%2F{SECRET}%2Fsitemap.xml",  # encoded, in a query
+    ],
+)
+def test_robots_form_refuses_any_encoding_of_a_hidden_path(hide_articles, line):
+    form = TestRobotsAdminForm()._form(f"User-agent: *\n{line}\n")
+    assert not form.is_valid() and "content" in form.errors
