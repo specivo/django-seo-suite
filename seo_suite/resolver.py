@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from .conf import get_settings
+from .guard import apply_indexing_guard
 from .metadata import FinalizedSeoMetadata, SeoMetadata
 from .providers import (
     PRECEDENCE_GLOBAL,
@@ -47,14 +48,23 @@ class BaseResolver:
       ``FinalizedSeoMetadata``.
     * ``build_canonicalizer(context)`` - the callable that absolutizes URLs.
     * ``dispatch_resolved(finalized, context)`` - send ``seo_metadata_resolved``.
+
+    ``resolve`` applies the indexing guard (``seo_suite.guard.apply_indexing_guard``)
+    after the cache step and again after the signal. A subclass that overrides
+    ``resolve`` itself must do the same.
     """
 
     def resolve(self, context: Context) -> FinalizedSeoMetadata:
         finalized = self._cached_resolve(context)
+        # The indexing guard runs after the cache step, so a forced noindex is
+        # never stored where a production deployment sharing the cache could read it.
+        apply_indexing_guard(finalized, context)
         # The signal fires on every resolve (cache hit or miss). It runs AFTER
         # caching, so per-request mutation by receivers never leaks into the
         # cached value (Django returns a fresh copy from cache.get).
         self.dispatch_resolved(finalized, context)
+        # Again, so a receiver that sets ``robots`` cannot undo the guard.
+        apply_indexing_guard(finalized, context)
         return finalized
 
     def _cached_resolve(self, context: Context) -> FinalizedSeoMetadata:
