@@ -93,13 +93,59 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff "Django~=5.2.0"
           pip install -e .
-      - run: ruff check seo_suite tests
+      # Includes the complexity limits (C90, PLR09): these fail the build.
+      - run: ruff check seo_suite tests scripts
       # Every remote action in every workflow must be pinned by commit SHA.
       - name: Pinned actions
         run: sh scripts/check-action-pins.sh
       - name: Migrations are up to date
         env: { DJANGO_SETTINGS_MODULE: tests.settings_test }
         run: python -m django makemigrations --check --dry-run
+
+  complexity:
+    # A report, not a gate: functions above cognitive complexity 15 go to the job
+    # summary and the job never fails the build. The ruff limits in `lint` do.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the change report needs the merge base with the target branch
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install complexipy
+        continue-on-error: true
+        run: pip install "complexipy>=9,<10"
+      - name: Complexity report
+        continue-on-error: true
+        run: |
+          # complexipy exits 1 when it lists anything; the report must not fail.
+          out=$(complexipy seo_suite --failed --sort desc --plain) || true
+          {
+            echo "## Cognitive complexity above 15 (complexipy)"
+            echo
+            if [ -n "$out" ]; then
+              echo '```'
+              echo "$out"
+              echo '```'
+            else
+              echo "No function in \`seo_suite\` is above the limit."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: What this change made worse
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          {
+            echo "## Structure check against $BASE_REF"
+            echo
+            echo '```'
+            python scripts/complexity_diff.py --base "origin/$BASE_REF" 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   build:
     runs-on: ubuntu-latest

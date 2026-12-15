@@ -26,6 +26,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   v7.1.0, `upload-artifact` v7.0.2, `download-artifact` v8.0.2,
   `gh-action-pypi-publish` v1.14.3). A new lint step,
   `scripts/check-action-pins.sh`, fails CI on any unpinned `uses:`.
+- Lint enforces complexity limits: ruff `C901` (mccabe, 15) and `PLR09` (at most
+  6 returns, 12 branches, 5 arguments, 50 statements per function), tests
+  exempt; `scripts/` is linted too. A new CI job lists functions above
+  cognitive complexity 15 (complexipy) in the job summary and never fails the
+  build; on pull requests it adds `scripts/complexity_diff.py`'s report of what
+  the change made worse.
 - The row-selection score shared by both contrib providers is now
   `seo_suite.contrib.base.rule_specificity(row, site_id, lang)`; the private
   `PathProvider._specificity` / `ObjectProvider._specificity` and
