@@ -1,0 +1,236 @@
+"""Static sitemap files: what ``manage.py seo_sitemap build`` writes.
+
+For hosts where rendering a page on request is too slow, the same pages as
+``seo_suite.sitemaps.urls`` are written to a directory the web server serves:
+
+* ``sitemap-<section>-<n>.xml`` (``.xml.gz`` with ``gzip=True``) per page;
+* ``sitemap.xml``: the index (always plain XML), listing the page files under ``base_url``.
+
+Pages are cut by key (one page in memory at a time). With ``max_seconds`` the
+pages whose files are oldest (missing first) are written first, so runs from
+cron that each stop early still bring every file up to date. Each file is
+written to a temporary file and moved into place with ``os.replace``, so a
+reader never sees half a file and two overlapping runs only write the same
+files twice. Files of pages a section no longer has are removed. Nothing is
+written outside the output directory: file names are built from validated
+section names and page numbers only.
+
+Internal: the public surface is the ``seo_sitemap build`` command and its exit codes.
+"""
+
+from __future__ import annotations
+
+import gzip
+import logging
+import os
+import re
+import tempfile
+import time
+import types
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from ..conf import get_settings
+from .discovery import get_sitemaps
+from .render import IndexEntry, render_index, render_section_page, section_pages
+
+logger = logging.getLogger("seo_suite")
+
+INDEX_FILENAME = "sitemap.xml"
+
+
+class BuildError(ValueError):
+    """A configuration problem: nothing was written."""
+
+
+@dataclass
+class BuildResult:
+    written: list[str] = field(default_factory=list)
+    #: Page files left for a later run (``max_seconds`` ran out).
+    pending: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+    dry_run: bool = False
+
+    @property
+    def done(self) -> bool:
+        return not self.pending and not self.failed
+
+
+@dataclass(frozen=True)
+class BuildOptions:
+    #: Section names to build; empty: every section.
+    sections: tuple[str, ...] = ()
+    #: Write the page files gzip-compressed (``.xml.gz``); the index stays plain XML.
+    compress: bool = False
+    #: Stop after the page that runs out of time; the rest is ``BuildResult.pending``.
+    max_seconds: float | None = None
+    dry_run: bool = False
+
+
+@dataclass
+class _Page:
+    section: str
+    number: int
+    filename: str
+    lastmod: Any
+    bounds: list | None
+
+
+def page_filename(section: str, number: int, compress: bool = False) -> str:
+    return f"sitemap-{section}-{number}.xml" + (".gz" if compress else "")
+
+
+def default_base_url() -> str | None:
+    """``https://<CANONICAL_DOMAIN>/``, else ``https://<current Site's domain>/``, else ``None``."""
+    domain = get_settings()["CANONICAL_DOMAIN"]
+    if not domain:
+        from django.apps import apps
+
+        if not apps.is_installed("django.contrib.sites"):
+            return None
+        from django.contrib.sites.models import Site
+
+        domain = Site.objects.get_current().domain
+    return f"https://{domain}/"
+
+
+def parse_base_url(base_url: str) -> tuple[str, str, str]:
+    """``(protocol, domain, base)``: the URL the files are served under, ending with ``/``."""
+    parts = urlsplit(base_url or "")
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
+        raise BuildError(f"--base-url must be an http(s) URL with a host and no query, not {base_url!r}")
+    path = parts.path if parts.path.endswith("/") else parts.path + "/"
+    return parts.scheme, parts.netloc, f"{parts.scheme}://{parts.netloc}{path}"
+
+
+class SitemapBuilder:
+    """Write the index and the page files of the configured sections into ``output``."""
+
+    def __init__(self, output, base_url: str, options: BuildOptions | None = None):
+        options = options or BuildOptions()
+        self.output = Path(output)
+        self.protocol, self.domain, self.base = parse_base_url(base_url)
+        self.compress = options.compress
+        self.max_seconds = options.max_seconds
+        self.dry_run = options.dry_run
+        self.sitemaps = self._select(get_sitemaps(), options.sections)
+        self.site = self._site()
+
+    @staticmethod
+    def _select(sitemaps: dict, sections) -> dict:
+        if not sitemaps:
+            raise BuildError("SEO_SUITE['SITEMAPS'] lists no usable section")
+        if not sections:
+            return sitemaps
+        unknown = sorted(set(sections) - set(sitemaps))
+        if unknown:
+            raise BuildError(f"unknown section(s): {', '.join(unknown)} (known: {', '.join(sitemaps)})")
+        return {name: sitemap for name, sitemap in sitemaps.items() if name in sections}
+
+    def _site(self):
+        """The ``Site`` with this domain when ``django.contrib.sites`` has one, else a stand-in."""
+        from django.apps import apps
+
+        if apps.is_installed("django.contrib.sites"):
+            from django.contrib.sites.models import Site
+
+            site = Site.objects.filter(domain__iexact=self.domain).first()
+            if site is not None:
+                return site
+        return types.SimpleNamespace(domain=self.domain, name=self.domain)
+
+    # -- the run -------------------------------------------------------------------
+    def run(self) -> BuildResult:
+        result = BuildResult(dry_run=self.dry_run)
+        started = time.monotonic()
+        if not self.dry_run:
+            self.output.mkdir(parents=True, exist_ok=True)
+        pages = self._plan(result)
+        for page in sorted(pages, key=self._age):
+            if result.written and self._out_of_time(started):
+                result.pending.append(page.filename)
+                continue
+            self._write_page(page, result)
+        self._remove_stale(pages, result)
+        self._write_index(pages, result)
+        return result
+
+    def _out_of_time(self, started: float) -> bool:
+        return self.max_seconds is not None and time.monotonic() - started >= self.max_seconds
+
+    def _plan(self, result: BuildResult) -> list[_Page]:
+        pages: list[_Page] = []
+        for name, sitemap in self.sitemaps.items():
+            try:
+                info = section_pages(sitemap)
+            except Exception:  # noqa: BLE001 - one broken section must not stop the others
+                logger.exception("seo_suite: sitemap section %r failed; not built", name)
+                result.failed.append(name)
+                continue
+            for number in range(1, info.num_pages + 1):
+                lastmod = info.lastmods[number - 1] if number <= len(info.lastmods) else None
+                filename = page_filename(name, number, self.compress)
+                pages.append(_Page(name, number, filename, lastmod, info.bounds))
+        return pages
+
+    def _age(self, page: _Page) -> float:
+        """Sort key: the file's mtime, missing files first."""
+        try:
+            return (self.output / page.filename).stat().st_mtime
+        except OSError:
+            return float("-inf")
+
+    def _write_page(self, page: _Page, result: BuildResult) -> None:
+        if self.dry_run:
+            result.written.append(page.filename)
+            return
+        sitemap = self.sitemaps[page.section]
+        try:
+            rendered = render_section_page(sitemap, page.number, self.site, self.protocol, page.bounds)
+            self._write(page.filename, rendered.content, compress=self.compress)
+        except Exception:  # noqa: BLE001 - one broken page must not stop the others
+            logger.exception("seo_suite: sitemap page %s failed", page.filename)
+            result.failed.append(page.filename)
+            return
+        result.written.append(page.filename)
+
+    def _remove_stale(self, pages: list[_Page], result: BuildResult) -> None:
+        """Delete page files of the built sections beyond their current page count."""
+        keep = {page.filename for page in pages}
+        built = {page.section for page in pages}
+        pattern = re.compile(r"^sitemap-(?P<section>[a-z0-9_-]+)-(?P<number>[0-9]+)\.xml(\.gz)?$")
+        if not self.output.is_dir():
+            return
+        for path in self.output.iterdir():
+            match = pattern.match(path.name)
+            if match and match["section"] in built and path.name not in keep:
+                if not self.dry_run:
+                    path.unlink(missing_ok=True)
+                result.removed.append(path.name)
+
+    def _write_index(self, pages: list[_Page], result: BuildResult) -> None:
+        listed = [page for page in pages if self.dry_run or (self.output / page.filename).exists()]
+        entries = [IndexEntry(self.base + page.filename, page.lastmod) for page in listed]
+        if self.dry_run:
+            result.written.append(INDEX_FILENAME)
+            return
+        self._write(INDEX_FILENAME, render_index(entries).content, compress=False)
+        result.written.append(INDEX_FILENAME)
+
+    def _write(self, filename: str, content: str, *, compress: bool) -> None:
+        """Write ``filename`` in the output directory atomically."""
+        data = content.encode("utf-8")
+        if compress:
+            data = gzip.compress(data, mtime=0)
+        fd, tmp = tempfile.mkstemp(dir=self.output, prefix=".tmp-", suffix=".xml")
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, self.output / filename)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise

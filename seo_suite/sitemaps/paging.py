@@ -1,0 +1,130 @@
+"""Pages of a sitemap section: keyset boundaries and per-page ``lastmod``.
+
+A section whose ``items()`` is a queryset with no explicit ordering is listed by
+primary key. Its pages can then be cut by key instead of ``OFFSET``:
+
+* the index reads each page with one aggregate over the next ``per_page`` keys
+  (``SELECT COUNT, MAX(pk), MAX(CASE lastmod) FROM (... WHERE pk > previous
+  ORDER BY pk LIMIT per_page)``): the page's last key and its ``lastmod`` in one
+  query, with no ``COUNT`` of the whole section. The ``CASE`` keeps every engine
+  on the primary-key range (a bare ``MAX(lastmod)`` with a ``WHERE`` on it can be
+  turned into a backward scan of the lastmod index);
+* a page view that has the boundaries (cached with the index, or passed by
+  ``seo_sitemap build``) reads its rows with ``pk > a AND pk <= b``; without
+  them it finds the page's first key with one key-only ``OFFSET`` probe.
+
+A queryset ordered by something else, a sliced, distinct or combined queryset,
+a model with a composite primary key and a plain list are paged by Django's
+``Paginator`` and get the section's ``lastmod`` on every page.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from django.core.paginator import EmptyPage, PageNotAnInteger
+from django.db.models import Case, Count, F, Max, QuerySet, When
+
+from .lastmod import clean_lastmod, lastmod_cutoff
+
+
+@dataclass
+class SectionPages:
+    """What the index needs about one section."""
+
+    num_pages: int
+    #: One cleaned ``lastmod`` (or ``None``) per page.
+    lastmods: list = field(default_factory=list)
+    #: The last primary key of pages 1 .. n-1 (the last page is open-ended), or
+    #: ``None`` when the section cannot be paged by key.
+    bounds: list | None = None
+
+
+def keyset_source(items) -> QuerySet | None:
+    """``items`` ordered by primary key, or ``None`` when it cannot be paged by key.
+
+    An explicit ``order_by()`` other than the primary key opts out; a model's
+    ``Meta.ordering`` does not (sitemap order carries no meaning).
+    """
+    if not isinstance(items, QuerySet) or _composite_pk(items.model):
+        return None
+    query = items.query
+    if query.is_sliced or query.distinct or query.combinator or query.extra_order_by:
+        return None
+    if query.order_by:
+        pk_names = {"pk", items.model._meta.pk.name, items.model._meta.pk.attname}
+        if len(query.order_by) != 1 or query.order_by[0] not in pk_names:
+            return None
+        return items
+    return items.order_by("pk")
+
+
+def _composite_pk(model) -> bool:
+    try:
+        from django.db.models import CompositePrimaryKey
+    except ImportError:  # Django < 5.2
+        return False
+    return isinstance(model._meta.pk, CompositePrimaryKey)
+
+
+def scan_pages(source: QuerySet, per_page: int, lastmod_field: str | None) -> SectionPages:
+    """Boundaries and ``lastmod`` of every page of a keyed ``source``: one query per page."""
+    aggregates = {"n": Count("pk"), "last": Max("pk")}
+    now = None
+    if lastmod_field:
+        cutoff, now = lastmod_cutoff(source.model, lastmod_field)
+        output = source.model._meta.get_field(lastmod_field)
+        aggregates["lm"] = Max(
+            Case(When(**{f"{lastmod_field}__lte": cutoff}, then=F(lastmod_field)), output_field=output)
+        )
+    lasts: list = []
+    lastmods: list = []
+    while True:
+        window = source if not lasts else source.filter(pk__gt=lasts[-1])
+        row = window[:per_page].aggregate(**aggregates)
+        if not row["n"]:
+            break
+        lasts.append(row["last"])
+        lastmods.append(clean_lastmod(row.get("lm"), now) if lastmod_field else None)
+        if row["n"] < per_page:
+            break
+    if not lasts:
+        return SectionPages(1, [None], [])
+    return SectionPages(len(lasts), lastmods, lasts[:-1])
+
+
+def page_rows(source: QuerySet, per_page: int, number, bounds: list | None) -> list:
+    """Rows of page ``number`` (1-based) of a keyed ``source``.
+
+    With ``bounds`` (from :func:`scan_pages`): ``pk > a AND pk <= b``; the last
+    page is capped at ``per_page`` rows, since rows added after the boundaries
+    were taken all land there. Without: one key-only probe for the page's first
+    key. Raises Django's ``EmptyPage``/``PageNotAnInteger``.
+    """
+    if bounds is not None:
+        number = validate_page(number, len(bounds) + 1)
+        window = source
+        if number > 1:
+            window = window.filter(pk__gt=bounds[number - 2])
+        if number <= len(bounds):
+            return list(window.filter(pk__lte=bounds[number - 1]))
+        return list(window[:per_page])
+    number = validate_page(number, None)
+    if number == 1:
+        return list(source[:per_page])
+    offset = (number - 1) * per_page
+    first = list(source.values_list("pk", flat=True)[offset : offset + 1])
+    if not first:
+        raise EmptyPage("That page contains no results")
+    return list(source.filter(pk__gte=first[0])[:per_page])
+
+
+def validate_page(number, num_pages: int | None) -> int:
+    """``number`` as an int in ``1 .. num_pages`` (no upper check for ``None``); Django's paginator errors otherwise."""
+    try:
+        value = int(number)
+    except (TypeError, ValueError):
+        raise PageNotAnInteger("That page number is not an integer") from None
+    if value < 1 or (num_pages is not None and value > num_pages):
+        raise EmptyPage("That page contains no results")
+    return value

@@ -11,6 +11,8 @@ def about(request):
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("", include("seo_suite.urls")),  # serves /robots.txt
+    # --- sitemaps: /sitemap.xml and /sitemap-<section>.xml ---
+    path("", include("seo_suite.sitemaps.urls")),
 ]
 
 urlpatterns += i18n_patterns(

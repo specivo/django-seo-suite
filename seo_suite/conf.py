@@ -60,6 +60,10 @@ DEFAULTS: dict[str, Any] = {
     "INDEXING_GUARD": False,  # True: noindex every page, header and robots.txt in this process
     "INDEXING_GUARD_HOSTS": [],  # non-production hosts (ALLOWED_HOSTS syntax); empty = every host
     "INDEXING_GUARD_ROBOTS_TXT": True,  # serve "Disallow: /" while the guard is active
+    # --- sitemaps (see seo_suite/sitemaps/) ---
+    "SITEMAPS": {},  # {"section": "app.sitemaps.SectionSitemap"}; served by seo_suite.sitemaps.urls
+    "SITEMAP_EXCLUDE": [],  # path prefixes ("/search/") and globs ("/tag/*") left out of every SeoSitemap
+    "SITEMAP_CACHE_TTL": 0,  # seconds a rendered sitemap page is cached; 0 = render on every request
 }
 
 # Settings expressed as dotted import strings, resolved lazily to objects.

@@ -70,6 +70,10 @@ from .guard import apply_indexing_guard, indexing_blocked  # noqa: E402
 # isort: split
 from .robots import RobotsDirectives, is_noindex  # noqa: E402
 
+# --- sitemaps ---
+# isort: split
+from .sitemaps import SitemapSection, get_sitemap_classes, get_sitemaps, sitemap_sections  # noqa: E402
+
 if TYPE_CHECKING:  # static view of the lazy names below
     from .contrib.base import AbstractSeoColumns
     from .contrib.seoobject.abstract import AbstractSeoObject
@@ -132,6 +136,11 @@ __all__ = [
     # structured robots directives
     "RobotsDirectives",
     "is_noindex",
+    # sitemaps
+    "SitemapSection",
+    "get_sitemap_classes",
+    "get_sitemaps",
+    "sitemap_sections",
 ]
 
 
