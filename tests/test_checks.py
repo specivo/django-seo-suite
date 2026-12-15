@@ -223,3 +223,88 @@ class TestNeverRaises:
         with override_settings(SEO_SUITE=seo_suite):
             for check in seo_checks.ALL_CHECKS:
                 check()
+
+
+class TestIndexingGuard:
+    """E030, W030 (deploy only), W031, W032: the non-production indexing guard."""
+
+    _MIDDLEWARE = ["seo_suite.middleware.RobotsTagMiddleware"]
+
+    @pytest.mark.parametrize(
+        "conf",
+        [
+            {"INDEXING_GUARD": "True"},
+            {"INDEXING_GUARD": 1},
+            {"INDEXING_GUARD_ROBOTS_TXT": "no"},
+            {"INDEXING_GUARD_HOSTS": "staging.example.com"},
+            {"INDEXING_GUARD_HOSTS": ["staging.example.com", None]},
+            {"INDEXING_GUARD_HOSTS": [""]},
+        ],
+    )
+    def test_wrong_type(self, conf):
+        with override_settings(SEO_SUITE=conf):
+            assert _ids(seo_checks.check_indexing_guard_types()) == ["seo_suite.E030"]
+            assert "seo_suite.E030" in _ids(_run())
+
+    def test_valid_types(self):
+        for hosts in (["a.example"], ("a.example",), {"a.example"}, []):
+            conf = {"INDEXING_GUARD": True, "INDEXING_GUARD_HOSTS": hosts, "INDEXING_GUARD_ROBOTS_TXT": False}
+            with override_settings(SEO_SUITE=conf):
+                assert seo_checks.check_indexing_guard_types() == []
+
+    def test_guard_on_warns_only_under_deploy(self):
+        with override_settings(SEO_SUITE={"INDEXING_GUARD": True}, MIDDLEWARE=self._MIDDLEWARE):
+            assert "seo_suite.W030" not in _ids(_run())
+            deploy = checks.run_checks(tags=[seo_checks.TAG], include_deployment_checks=True)
+        assert "seo_suite.W030" in _ids(deploy)
+
+    def test_host_mode_no_deploy_warning(self):
+        # Host mode runs with the guard on in production by design; unlisted hosts are never blocked.
+        conf = {"INDEXING_GUARD": True, "INDEXING_GUARD_HOSTS": ["staging.example.com"]}
+        with override_settings(SEO_SUITE=conf, MIDDLEWARE=self._MIDDLEWARE):
+            deploy = checks.run_checks(tags=[seo_checks.TAG], include_deployment_checks=True)
+        assert "seo_suite.W030" not in _ids(deploy)
+
+    def test_guard_off_no_deploy_warning(self):
+        deploy = checks.run_checks(tags=[seo_checks.TAG], include_deployment_checks=True)
+        assert "seo_suite.W030" not in _ids(deploy)
+
+    def test_deploy_check_registered(self):
+        registered = checks.registry.registry.get_checks(include_deployment_checks=True)
+        assert seo_checks.check_indexing_guard_deploy in registered
+        assert seo_checks.check_indexing_guard_deploy not in checks.registry.registry.get_checks()
+
+    def test_hosts_without_guard(self):
+        with override_settings(SEO_SUITE={"INDEXING_GUARD_HOSTS": ["staging.example.com"]}):
+            assert _ids(seo_checks.check_indexing_guard_config()) == ["seo_suite.W031"]
+
+    def test_guard_without_middleware(self):
+        with override_settings(SEO_SUITE={"INDEXING_GUARD": True}, MIDDLEWARE=[]):
+            assert _ids(seo_checks.check_indexing_guard_config()) == ["seo_suite.W032"]
+
+    def test_guard_with_middleware(self):
+        with override_settings(SEO_SUITE={"INDEXING_GUARD": True}, MIDDLEWARE=self._MIDDLEWARE):
+            assert seo_checks.check_indexing_guard_config() == []
+
+    def test_middleware_subclass_counts(self):
+        middleware = ["tests.test_checks.CustomRobotsTagMiddleware", "nope.Missing"]
+        with override_settings(SEO_SUITE={"INDEXING_GUARD": True}, MIDDLEWARE=middleware):
+            assert seo_checks.check_indexing_guard_config() == []
+
+    def test_malformed_values_never_raise(self):
+        conf = {"INDEXING_GUARD": True, "INDEXING_GUARD_HOSTS": 5, "INDEXING_GUARD_ROBOTS_TXT": None}
+        with override_settings(SEO_SUITE=conf, MIDDLEWARE=["nope.Missing"]):
+            for check in (*seo_checks.ALL_CHECKS, *seo_checks.DEPLOY_CHECKS):
+                check()
+
+
+def _custom_robots_tag_middleware():
+    from seo_suite.middleware import RobotsTagMiddleware
+
+    class CustomRobotsTagMiddleware(RobotsTagMiddleware):
+        pass
+
+    return CustomRobotsTagMiddleware
+
+
+CustomRobotsTagMiddleware = _custom_robots_tag_middleware()

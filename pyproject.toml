@@ -90,3 +90,6 @@ max-statements = 50
 DJANGO_SETTINGS_MODULE = "tests.settings_test"
 python_files = ["test_*.py"]
 pythonpath = ["."]
+# Local performance tests (tests/perf) run only when asked for: pytest -m perf.
+addopts = "-m 'not perf'"
+markers = ["perf: local performance test on a real database; deselected unless -m perf is given"]

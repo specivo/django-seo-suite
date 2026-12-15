@@ -326,6 +326,8 @@ class TestImportSurface:
             "AbstractSeoPath",
             "AbstractSeoObject",
             "autodiscover_extensions",
+            "indexing_blocked",
+            "apply_indexing_guard",
         }
         assert expected <= set(ext.__all__)
         for name in ext.__all__:
