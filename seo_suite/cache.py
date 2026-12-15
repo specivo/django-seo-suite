@@ -26,6 +26,11 @@ the surrounding transaction commits (``transaction.on_commit``), so a concurrent
 request cannot store pre-commit data under the new generation. A cache error at
 that point is logged, never raised: the data has already committed.
 
+The read path is failure-isolated too: a cache error while a page renders
+(reading a counter, ``get`` or ``set`` of an entry, the path-rule lookup, the
+robots.txt body) is logged and the request is served uncached, as with
+``CACHE_TTL = 0``. See :func:`_log_cache_error` for how often that is logged.
+
 Django's cache pickles values, so ``cache.get`` returns a fresh copy each call;
 per-request signal mutation of the returned metadata never corrupts the cache.
 """
@@ -56,6 +61,60 @@ def _cache():
 
 def _prefix() -> str:
     return get_settings()["CACHE_KEY_PREFIX"]
+
+
+# --- read-path failure isolation ------------------------------------------------
+
+#: Seconds during which further read-path cache errors in this process are not logged.
+CACHE_ERROR_LOG_INTERVAL = 60.0
+
+_error_log_lock = threading.Lock()
+_next_error_log = 0.0  # time.monotonic() value; 0 means "log the next error"
+
+
+def _log_cache_error(action: str) -> None:
+    """Log a read-path cache error at WARNING with its traceback, at most once per interval.
+
+    Call it from an ``except`` block. A cache server that is down fails on every
+    request, and several times per request, so only the first error in each
+    :data:`CACHE_ERROR_LOG_INTERVAL` window is logged per process; the rest are dropped.
+    """
+    global _next_error_log
+    now = time.monotonic()
+    with _error_log_lock:
+        if now < _next_error_log:
+            return
+        _next_error_log = now + CACHE_ERROR_LOG_INTERVAL
+    logger.warning(
+        "seo_suite: cache error while %s; serving uncached (further cache errors are not logged for %g s)",
+        action,
+        CACHE_ERROR_LOG_INTERVAL,
+        exc_info=True,
+    )
+
+
+def _reset_cache_error_log() -> None:
+    """Log the next read-path cache error even inside the interval (tests)."""
+    global _next_error_log
+    with _error_log_lock:
+        _next_error_log = 0.0
+
+
+def _safe_get(key: str, action: str):
+    """``cache.get(key)``, or ``None`` (a miss) when the backend fails."""
+    try:
+        return _cache().get(key)
+    except Exception:  # noqa: BLE001 - a down cache must not break the page
+        _log_cache_error(action)
+        return None
+
+
+def _safe_set(key: str, value, timeout, action: str) -> None:
+    """``cache.set(...)``; a backend failure is logged and the value is just not stored."""
+    try:
+        _cache().set(key, value, timeout)
+    except Exception:  # noqa: BLE001 - a down cache must not break the page
+        _log_cache_error(action)
 
 
 # --- generation counters ------------------------------------------------------
@@ -251,7 +310,10 @@ def _request_digest(context: Context) -> str | None:
 
 
 def make_key(context: Context) -> str | None:
-    """Cache key for this resolution, or ``None`` when it must not be cached."""
+    """Cache key for this resolution, or ``None`` when it must not be cached.
+
+    ``None`` too when the generation counters cannot be read (cache backend down).
+    """
     ident = object_identity(context)
     if ident is None or not _is_invalidatable(context.object):
         return None
@@ -260,15 +322,12 @@ def make_key(context: Context) -> str | None:
     except Exception:  # noqa: BLE001 - e.g. DisallowedHost: just don't cache
         return None
     app_model, pk = ident
-    parts = [
-        _prefix(),
-        str(context.site_id),
-        str(context.language),
-        app_model,
-        str(pk),
-        f"v{_generation(app_model, pk)}",
-        f"p{paths_generation()}",
-    ]
+    try:
+        generations = f"v{_generation(app_model, pk)}", f"p{paths_generation()}"
+    except Exception:  # noqa: BLE001 - a down cache must not break the page
+        _log_cache_error("reading the generation counters")
+        return None
+    parts = [_prefix(), str(context.site_id), str(context.language), app_model, str(pk), *generations]
     if context.view is not None:
         parts.append(type(context.view).__qualname__)
     if digest is not None:
@@ -280,7 +339,7 @@ def make_key(context: Context) -> str | None:
 PATH_RULE_MISS = "-"
 
 
-def path_rule_key(site_id, language, paths) -> str:
+def path_rule_key(site_id, language, paths, generation: int | None = None) -> str:
     """Cache key for a ``PathProvider`` lookup.
 
     ``<prefix>:pathrule:p<paths gen>:<digest of site id, language, candidate paths in order>``.
@@ -290,7 +349,9 @@ def path_rule_key(site_id, language, paths) -> str:
     # Order matters: the first path is the full path, which wins a tie.
     raw = "\x00".join([str(site_id), language or "", *paths])
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
-    return f"{_prefix()}:pathrule:p{paths_generation()}:{digest}"
+    if generation is None:
+        generation = paths_generation()
+    return f"{_prefix()}:pathrule:p{generation}:{digest}"
 
 
 def path_rule_lookup(site_id, language, paths, compute):
@@ -298,25 +359,32 @@ def path_rule_lookup(site_id, language, paths, compute):
 
     ``compute`` returns a partial ``SeoMetadata`` or ``None`` (no rule); ``None``
     is stored as :data:`PATH_RULE_MISS`. With ``CACHE_TTL = 0`` this just calls
-    ``compute()``.
+    ``compute()``; so does a cache backend error, which is logged.
     """
     if not cache_enabled():
         return compute()
-    key = path_rule_key(site_id, language, paths)
-    cached = _cache().get(key)
+    try:
+        generation = paths_generation()
+    except Exception:  # noqa: BLE001 - a down cache must not break the page
+        _log_cache_error("reading the path-rule generation")
+        return compute()
+    key = path_rule_key(site_id, language, paths, generation)
+    cached = _safe_get(key, "looking up a path rule")
     if cached is not None:
         return None if cached == PATH_RULE_MISS else cached
     result = compute()
-    _cache().set(key, PATH_RULE_MISS if result is None else result, get_settings()["CACHE_TTL"])
+    _safe_set(key, PATH_RULE_MISS if result is None else result, get_settings()["CACHE_TTL"], "storing a path rule")
     return result
 
 
 def cache_get(key: str):
-    return _cache().get(key)
+    """The cached resolution under ``key``; ``None`` on a miss or a cache backend error (logged)."""
+    return _safe_get(key, "reading cached metadata")
 
 
 def cache_set(key: str, value) -> None:
-    _cache().set(key, value, get_settings()["CACHE_TTL"])
+    """Store a resolution for ``CACHE_TTL``; a cache backend error is logged, not raised."""
+    _safe_set(key, value, get_settings()["CACHE_TTL"], "storing cached metadata")
 
 
 # --- invalidation -------------------------------------------------------------
@@ -676,16 +744,33 @@ def robots_cache_key(site_id) -> str:
     return f"{_prefix()}:robots:body:{site_id}:v{_robots_gen()}"
 
 
-def get_robots(site_id):
+def robots_body(site_id, compute) -> str:
+    """The robots.txt body for ``site_id``: cached, or ``compute()`` it and cache it.
+
+    The key is built once, before ``compute`` reads the database, so a version
+    activated in between cannot leave the old body cached under the new
+    generation. With ``ROBOTS_CACHE_TTL = 0`` this just calls ``compute()``; so
+    does a cache error, which is logged.
+    """
     if not robots_cache_enabled():
+        return compute()
+    key = _robots_key_or_none(site_id)
+    if key is None:
+        return compute()
+    body = _safe_get(key, "reading the cached robots.txt body")
+    if body is None:
+        body = compute()
+        _safe_set(key, body, get_settings()["ROBOTS_CACHE_TTL"], "storing the robots.txt body")
+    return body
+
+
+def _robots_key_or_none(site_id) -> str | None:
+    """:func:`robots_cache_key`, or ``None`` when the generation cannot be read (logged)."""
+    try:
+        return robots_cache_key(site_id)
+    except Exception:  # noqa: BLE001 - a down cache must not break robots.txt
+        _log_cache_error("reading the robots.txt generation")
         return None
-    return _cache().get(robots_cache_key(site_id))
-
-
-def set_robots(site_id, body: str) -> None:
-    if not robots_cache_enabled():
-        return
-    _cache().set(robots_cache_key(site_id), body, get_settings()["ROBOTS_CACHE_TTL"])
 
 
 def invalidate_robots(site_id=None, using=None) -> None:
