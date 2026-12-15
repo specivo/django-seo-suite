@@ -112,6 +112,8 @@ class RedirectAdmin(admin.ModelAdmin):
     # --- saving ---------------------------------------------------------------
 
     def save_model(self, request, obj, form, change):
+        # A rule edited by hand is the editor's: automatic redirects no longer change or delete it.
+        obj.auto_created = False
         result = validate_rule(obj)
         super().save_model(request, obj, form, change)
         for warning in result.warnings:

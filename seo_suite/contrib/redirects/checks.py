@@ -9,6 +9,8 @@ ID                        Level    Condition
 ``seo_suite.W020``        Warning  ``RedirectMiddleware`` is not in ``MIDDLEWARE``: rules do nothing
 ``seo_suite.W021``        Warning  ``RedirectMiddleware`` is listed below ``CommonMiddleware`` or ``LocaleMiddleware``
 ``seo_suite.W022``        Warning  enabled regex rules exist while ``REDIRECTS_REGEX`` is off (database check)
+``seo_suite.E021``        Error    a model opted in to automatic redirects names no tracked field, an unknown
+                                   field, or has no ``get_absolute_url()``: its URL changes are never seen
 ========================  =======  ===========================================================
 
 W022 reads the database, so it carries Django's ``database`` tag and runs only
@@ -97,7 +99,60 @@ def check_regex_rows(app_configs=None, databases=None, **kwargs) -> list[checks.
     ]
 
 
-ALL_CHECKS = (check_boolean_settings, check_middleware)
+# --- automatic redirects (F02) ----------------------------------------------------
+
+
+def _auto_redirect_models():
+    """(model, fields) of every concrete model opted in by the mixin or the registry."""
+    from django.apps import apps
+
+    from .auto import registered_models
+    from .mixins import AutoRedirectMixin
+
+    found = [
+        (model, model.seo_redirect_fields)
+        for model in apps.get_models()
+        if issubclass(model, AutoRedirectMixin) and not model._meta.proxy
+    ]
+    found += [(model, config.fields) for model, config in registered_models().items()]
+    return found
+
+
+def _auto_redirect_problem(model, fields) -> str | None:
+    from django.core.exceptions import FieldDoesNotExist
+
+    if isinstance(fields, str) or not isinstance(fields, (tuple, list)) or not fields:
+        return "names no field that can change its URL (seo_redirect_fields / fields must be a non-empty tuple)"
+    for name in fields:
+        try:
+            field = model._meta.get_field(name)
+        except (FieldDoesNotExist, TypeError):
+            return f"tracks {name!r}, which is not a field of the model"
+        if getattr(field, "attname", None) is None or not field.concrete:
+            return f"tracks {name!r}, which is not a column of the model"
+    if not callable(getattr(model, "get_absolute_url", None)):
+        return "has no get_absolute_url()"
+    return None
+
+
+def check_auto_redirect_models(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E021: an opted-in model whose configuration means no URL change is ever detected."""
+    errors = []
+    for model, fields in _auto_redirect_models():
+        problem = _auto_redirect_problem(model, fields)
+        if problem:
+            errors.append(
+                checks.Error(
+                    f"{model._meta.label} uses automatic redirects but {problem}.",
+                    hint="List the fields get_absolute_url() reads, e.g. seo_redirect_fields = ('slug',).",
+                    obj=model,
+                    id="seo_suite.E021",
+                )
+            )
+    return errors
+
+
+ALL_CHECKS = (check_boolean_settings, check_middleware, check_auto_redirect_models)
 DATABASE_CHECKS = (check_regex_rows,)
 
 

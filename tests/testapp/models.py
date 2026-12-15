@@ -246,3 +246,72 @@ class PurgeEventChild(PurgeEvent):
 
     class Meta:
         app_label = "testapp"
+
+
+# --- automatic redirects (seo_suite.contrib.redirects) ----------------------------------
+
+from seo_suite.contrib.redirects.mixins import AutoRedirectMixin  # noqa: E402
+
+
+class AutoSection(models.Model):
+    """The parent whose slug is part of an ``AutoArticle`` URL (a foreign key the URL depends on)."""
+
+    slug = models.SlugField()
+
+    class Meta:
+        app_label = "testapp"
+
+
+class AutoArticle(AutoRedirectMixin, models.Model):
+    """Opted in with the mixin: slug and section change the URL; only published articles are live."""
+
+    slug = models.CharField(max_length=200)
+    status = models.CharField(max_length=10, default="published")
+    section = models.ForeignKey(AutoSection, null=True, blank=True, on_delete=models.SET_NULL)
+    site = models.PositiveIntegerField(null=True, blank=True)
+    title = models.CharField(max_length=200, blank=True)
+
+    seo_redirect_fields = ("slug", "section")
+
+    class Meta:
+        app_label = "testapp"
+
+    def get_absolute_url(self):
+        if self.slug == "boom":
+            raise RuntimeError("broken get_absolute_url")
+        prefix = f"/{self.section.slug}" if self.section_id else ""
+        return f"{prefix}/articles/{self.slug}/"
+
+    def seo_is_live(self) -> bool:
+        return self.status == "published"
+
+    def seo_redirect_site_id(self):
+        return self.site
+
+
+class AutoArticleProxy(AutoArticle):
+    class Meta:
+        proxy = True
+        app_label = "testapp"
+
+
+class AutoFeature(AutoArticle):
+    """Multi-table child of a mixin model: tracked through the inherited ``save()``."""
+
+    badge = models.CharField(max_length=20, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class RegisteredDoc(models.Model):
+    """Opted in with ``register_auto_redirects`` (see ``apps.py``), as a third-party model would be."""
+
+    slug = models.CharField(max_length=200)
+    public = models.BooleanField(default=True)
+
+    class Meta:
+        app_label = "testapp"
+
+    def get_absolute_url(self):
+        return f"/docs/{self.slug}/"

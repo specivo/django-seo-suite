@@ -29,6 +29,16 @@ def bulk_changes(using=None):
         invalidate_redirects(using=using)
 
 
+@contextlib.contextmanager
+def suppress_rule_invalidation():
+    """Skip the per-row invalidation inside the block; the caller invalidates when something changed."""
+    token = _bulk.set(True)
+    try:
+        yield
+    finally:
+        _bulk.reset(token)
+
+
 def on_rule_change(sender, instance, **kwargs) -> None:
     if not _bulk.get():
         invalidate_redirects(using=kwargs.get("using"))
