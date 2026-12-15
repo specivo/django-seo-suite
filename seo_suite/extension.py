@@ -93,6 +93,10 @@ from .sitemaps import SitemapSection, get_sitemap_classes, get_sitemaps, sitemap
 # isort: split
 from .sitemaps import HiddenSitemaps, hidden_sitemaps  # noqa: E402
 
+# --- sitemap images ---
+# isort: split
+from .sitemaps.entries import SitemapImage, UnstableImageURL  # noqa: E402
+
 if TYPE_CHECKING:  # static view of the lazy names below
     from .admin_actions import PurgeActionsMixin
     from .contrib.base import AbstractSeoColumns
@@ -182,6 +186,9 @@ __all__ = [
     # hidden sitemaps
     "HiddenSitemaps",
     "hidden_sitemaps",
+    # sitemap images
+    "SitemapImage",
+    "UnstableImageURL",
 ]
 
 

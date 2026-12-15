@@ -53,13 +53,16 @@ from urllib.parse import urlsplit
 
 from django.conf import settings as django_settings
 from django.contrib.sitemaps import Sitemap
+from django.core.exceptions import FieldDoesNotExist
 from django.core.paginator import Paginator
-from django.db.models import QuerySet
+from django.db.models import QuerySet, prefetch_related_objects
+from django.db.models.fields.files import FieldFile
 from django.utils import translation
 from django.utils.encoding import iri_to_uri
 
 from ..guard import indexing_blocked
 from ..robots import is_noindex
+from .entries import SitemapImage, collect_images, is_signed_url
 from .exclude import exclude_patterns, is_excluded
 from .lastmod import LASTMOD_FIELD_NAMES, clean_lastmod, default_lastmod_field, latest, latest_in_queryset
 from .paging import SectionPages, keyset_source, page_rows, scan_pages
@@ -141,10 +144,66 @@ class SeoSitemap(Sitemap):
     #: model of ``items()``. List related models that ``get_absolute_url`` reads here.
     cache_models: Any = None
 
+    #: Attributes of an item read by the default :meth:`images`: file fields (an empty
+    #: file is skipped) or URL strings. Attributes the item lacks, relation fields (no
+    #: query is made for them) and values of other types are ignored without a warning.
+    image_fields: Any = ("cover",)
+
+    #: Lookups passed to ``prefetch_related_objects`` on the listed items of a page, once,
+    #: before :meth:`images` runs (``("photos",)`` for a gallery). Empty: nothing is prefetched.
+    entry_prefetch_related: Any = ()
+
     # -- public hooks ----------------------------------------------------------
     def include_item(self, item) -> bool:
         """``False`` leaves ``item`` out before it is resolved. Cheap checks only: it runs per item."""
         return True
+
+    def images(self, item):
+        """Images of ``item``'s page: URL strings, files (``FieldFile``) or :class:`SitemapImage`.
+
+        Root-relative URLs get the sitemap's protocol and domain; other hosts (a
+        CDN) are kept. Read related rows from :attr:`entry_prefetch_related` or
+        :meth:`prefetch_entries`, never with a query per item. The default reads
+        :attr:`image_fields`.
+        """
+        names = (self.image_fields,) if isinstance(self.image_fields, str) else self.image_fields or ()
+        values = (self._seo_image_attribute(item, name) for name in names)
+        return [value for value in values if value and isinstance(value, (str, FieldFile, SitemapImage))]
+
+    @staticmethod
+    def _seo_image_attribute(item, name: str):
+        """``getattr(item, name)``, except a model's relation field, which would query per item."""
+        meta = getattr(item, "_meta", None)
+        if meta is not None:
+            try:
+                if meta.get_field(name).is_relation:
+                    return None
+            except FieldDoesNotExist:
+                pass
+        return getattr(item, name, None)
+
+    def is_stable_image_url(self, url: str) -> bool:
+        """Whether ``url`` (absolute) may be published. Default: it carries no storage or CDN signature."""
+        return not is_signed_url(url)
+
+    def prefetch_entries(self, items: list) -> None:
+        """Load what :meth:`images` reads for the listed ``items`` of one page, in a few queries.
+
+        Called once per page with the items that are listed (after every
+        exclusion). The default runs ``prefetch_related_objects(items,
+        *entry_prefetch_related)``. Override it to attach data loaded another
+        way; a raising override is logged and the page still renders.
+        """
+        if self.entry_prefetch_related and items and hasattr(items[0], "_meta"):
+            prefetch_related_objects(items, *self.entry_prefetch_related)
+
+    def seo_metadata(self, item):
+        """The resolved metadata of ``item`` in the active language (``None`` if resolution failed).
+
+        Inside a page it reuses the page's resolution, so :meth:`images` can read
+        ``seo_metadata(item).og.get("image")`` without resolving again.
+        """
+        return self._seo_record(item)[1]
 
     def get_seo_site_id(self, site):
         """The site id the items are resolved for, from the ``site`` Django passes to ``get_urls``.
@@ -372,13 +431,13 @@ class SeoSitemap(Sitemap):
             (self._seo_item_key(entry.item), entry.lang): f"{protocol}://{domain}{self._location(entry.django_item)}"
             for entry in entries
         }
-        urls, seen = [], set()
+        urls, listed = [], {}
         for entry in entries:
             item = entry.django_item
             loc = locs[(self._seo_item_key(entry.item), entry.lang)]
-            if loc in seen:
+            if loc in listed:
                 continue
-            seen.add(loc)
+            listed[loc] = entry
             priority = self._get("priority", item)
             urls.append(
                 {
@@ -390,7 +449,25 @@ class SeoSitemap(Sitemap):
                     "alternates": self._seo_alternates(entry, kept_langs, locs),
                 }
             )
+        self._seo_add_entries(urls, list(listed.values()), protocol, domain)
         return urls
+
+    # -- extra entries inside <url> (images; video and news reuse the step) ----------
+    #: URL-dict key -> ``collect(sitemap, item, protocol, domain) -> list`` for each entry kind;
+    #: the key's namespace is in ``entries.ENTRY_NAMESPACES``.
+    _seo_entry_collectors = (("images", collect_images),)
+
+    def _seo_add_entries(self, urls: list[dict], entries: list[_Entry], protocol: str, domain: str) -> None:
+        """Add the extension entries (``images``) to the URL dicts, after one batched prefetch."""
+        items = list({self._seo_item_key(entry.item): entry.item for entry in entries}.values())
+        try:
+            self.prefetch_entries(items)
+        except Exception:  # noqa: BLE001 - the images are then read one by one
+            logger.exception("seo_suite: prefetch_entries() of sitemap %s failed", type(self).__name__)
+        for url, entry in zip(urls, entries, strict=True):
+            with _language(entry.lang):
+                for key, collect in self._seo_entry_collectors:
+                    url[key] = collect(self, entry.item, protocol, domain)
 
     def _seo_kept_languages(self, entries: list[_Entry]) -> dict:
         if not (self.i18n and self.alternates):
