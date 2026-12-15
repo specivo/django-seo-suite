@@ -254,10 +254,35 @@ pytest                                   # contrib apps on, sites off
 SEO_SUITE_TEST_SITES=1 pytest            # sites framework on
 SEO_SUITE_TEST_NO_CONTRIB=1 pytest       # core only
 SEO_SUITE_TEST_PRO=1 pytest              # with a fake extension package
-ruff check seo_suite tests
+ruff check seo_suite tests scripts      # lint, including the complexity limits
 tox                                      # full Python × Django matrix
 sh scripts/check-action-pins.sh          # every GitHub Action pinned by commit SHA
+uvx complexipy seo_suite --failed        # functions above cognitive complexity 15
+uv run --no-project --with "complexipy>=9,<10" python scripts/complexity_diff.py --base main
 ```
+
+### Complexity limits
+
+Lint fails on a function in `seo_suite/` or `scripts/` that goes over any of these
+(tests are exempt):
+
+| Rule | Limit |
+|------|-------|
+| `C901` cyclomatic complexity (mccabe) | 15 |
+| `PLR0911` return statements | 6 |
+| `PLR0912` branches | 12 |
+| `PLR0913` arguments | 5 |
+| `PLR0915` statements | 50 |
+
+Split a function that goes over into named steps rather than adding a `noqa`;
+new code takes no complexity `noqa`.
+
+Cognitive complexity (complexipy, limit 15) is reported, not enforced: CI lists
+the functions above it in the job summary and, on a pull request, what the change
+made worse. `scripts/complexity_diff.py` gives the same change report locally: the
+functions above 15 that are new or more complex, new complexity `noqa` markers, and
+modules over 800 lines that grew. It compares against `--base` (default: the newest
+local `release/*` branch) and always exits 0.
 
 Every remote action in `.github/workflows/` is pinned by full commit SHA with the
 release in a comment, e.g. `uses: actions/checkout@<40-hex SHA> # v7.0.1`; CI rejects

@@ -66,12 +66,25 @@ target-version = "py310"
 extend-exclude = ["**/migrations/*"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "DJ"]
+# C90 (mccabe) and PLR09 (too many returns/branches/arguments/statements) keep
+# functions small; complexipy reports cognitive complexity in CI on top of them.
+select = ["E", "F", "I", "UP", "B", "DJ", "C90", "PLR09"]
 ignore = ["B008"]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+# Pylint's defaults, written out so the limits are visible in one place.
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 12
+max-returns = 6
+max-statements = 50
+
 [tool.ruff.lint.per-file-ignores]
-# Test models are throwaway fixtures; __str__ is noise.
-"tests/**" = ["DJ008"]
+# Test models are throwaway fixtures; __str__ is noise. Test functions are
+# exempt from the complexity limits.
+"tests/**" = ["DJ008", "C90", "PLR09"]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "tests.settings_test"
