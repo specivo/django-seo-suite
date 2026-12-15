@@ -58,9 +58,15 @@ def index(request):
     gens = cache.generations() if cache.cache_ttl() else None
     key = cache.page_key(INDEX_SECTION, 1, (site_id, request.scheme, site.domain), gens)
 
+    match = getattr(request, "resolver_match", None)
+    namespace = match.namespace if match is not None and match.namespace else None
+
     def page_location(name, sitemap, number):
         protocol = sitemap.get_protocol(request.scheme)
-        location = f"{protocol}://{site.domain}{reverse('seo_suite_sitemaps:section', kwargs={'section': name})}"
+        # The include that served this index (its instance namespace), so an index
+        # included under another prefix links to the pages under that prefix.
+        path = reverse("seo_suite_sitemaps:section", kwargs={"section": name}, current_app=namespace)
+        location = f"{protocol}://{site.domain}{path}"
         return location if number == 1 else f"{location}?p={number}"
 
     def keep_bounds(name, pages):

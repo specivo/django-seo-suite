@@ -38,11 +38,17 @@ _logged: set[tuple[str, str]] = set()
 
 @dataclass(frozen=True)
 class SitemapSection:
-    """One entry of ``SEO_SUITE["SITEMAPS"]``: its class, or why it cannot be used."""
+    """One entry of ``SEO_SUITE["SITEMAPS"]``: its class, or why it cannot be used.
+
+    ``hidden`` is reserved for sitemaps served at an unadvertised URL and left
+    out of the public index; it is always ``False`` in this release. New fields
+    are added with defaults, so code reading the record keeps working.
+    """
 
     name: str
     sitemap_class: type[Sitemap] | None
     error: str | None = None
+    hidden: bool = False
 
 
 def _raw_sections() -> list[tuple[object, object]]:

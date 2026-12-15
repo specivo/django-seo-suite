@@ -128,6 +128,25 @@ class TestIndexView:
         assert _locs(_xml(client.get("/sitemap-articles.xml"))) == []
 
 
+class TestPrefixedInclude:
+    def test_index_links_to_pages_under_its_own_prefix(self, client, sections):
+        _articles(1)
+        locs = _locs(_xml(client.get("/h1dd3n/sitemap.xml")))
+        assert locs[0] == f"http://{HOST}/h1dd3n/sitemap-articles.xml"
+        assert all(loc.startswith(f"http://{HOST}/h1dd3n/") for loc in locs)
+        assert _locs(_xml(client.get("/h1dd3n/sitemap-articles.xml"))) == [f"http://{HOST}/articles/a0/"]
+
+    def test_default_include_keeps_its_links(self, client, sections):
+        _articles(1)
+        assert _locs(_xml(client.get("/sitemap.xml")))[0] == f"http://{HOST}/sitemap-articles.xml"
+
+    def test_discovery_record_has_hidden_flag(self, settings):
+        from seo_suite.sitemaps import sitemap_sections
+
+        settings.SEO_SUITE = {"SITEMAPS": {"articles": ArticleSitemap}}
+        assert [(s.name, s.hidden) for s in sitemap_sections()] == [("articles", False)]
+
+
 class TestSectionView:
     def test_page_and_last_modified(self, client, sections):
         _articles(3, updated_at=datetime.datetime(2026, 1, 1, tzinfo=UTC))
