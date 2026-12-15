@@ -8,16 +8,23 @@ The add view takes ``?source=/path/`` (and any other field) as initial data.
 from __future__ import annotations
 
 import time
+from urllib.parse import urlencode
 
+from django import forms
 from django.apps import apps
 from django.contrib import admin, messages
-from django.db import router
+from django.db import IntegrityError, router, transaction
+from django.http import HttpResponseRedirect
+from django.template.response import TemplateResponse
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
+from seo_suite.admin_actions import PurgeActionsMixin
+
 from .changes import bulk_changes, invalidate_redirects
-from .models import Redirect
+from .models import NotFoundPath, Redirect
 from .validation import validate_rule
 
 REGEX_PERMISSION = "seo_suite_redirects.change_regex_redirect"
@@ -172,3 +179,149 @@ class RedirectAdmin(admin.ModelAdmin):
             )
             % {"count": report.changed},
         )
+
+
+# --- 404 log (F03) ----------------------------------------------------------------
+
+#: Rows one "Create redirects" click turns into rules (each is validated with its own queries).
+MAX_REDIRECTS_PER_ACTION = 100
+
+
+class IgnoredFilter(admin.SimpleListFilter):
+    """Hide ignored paths by default; they are still counted."""
+
+    title = _("ignored")
+    parameter_name = "ignored"
+
+    def lookups(self, request, model_admin):
+        return (("yes", _("Ignored")), ("all", _("All")))
+
+    def choices(self, changelist):
+        value = self.value()
+        yield {
+            "selected": value is None,
+            "query_string": changelist.get_query_string(remove=[self.parameter_name]),
+            "display": _("Not ignored"),
+        }
+        for lookup, title in self.lookup_choices:
+            yield {
+                "selected": value == lookup,
+                "query_string": changelist.get_query_string({self.parameter_name: lookup}),
+                "display": title,
+            }
+
+    def queryset(self, request, queryset):
+        value = self.value()
+        if value == "all":
+            return queryset
+        return queryset.filter(ignored=value == "yes")
+
+
+class CreateRedirectsForm(forms.Form):
+    target = forms.CharField(
+        label=_("Target"), max_length=2000, help_text=_("A path such as /new-page/ or a full http(s) URL.")
+    )
+
+
+@admin.register(NotFoundPath)
+class NotFoundPathAdmin(PurgeActionsMixin, admin.ModelAdmin):
+    """The 404 log: read-only except ``ignored``. Values are shown escaped (they come from visitors)."""
+
+    purge_target = "notfound"
+    list_display = ("path", "site_id", "hits", "first_seen", "last_seen", "ignored")
+    list_filter = (IgnoredFilter,)
+    search_fields = ("path",)
+    ordering = ("-last_seen",)
+    show_full_result_count = False
+    list_per_page = 100
+    fields = ("path", "site_id", "hits", "first_seen", "last_seen", "ignored")
+    readonly_fields = ("path", "site_id", "hits", "first_seen", "last_seen")
+    actions = ("create_redirects", "ignore_paths", "unignore_paths")
+
+    def has_add_permission(self, request):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        # Only the flag: hits and last_seen may have moved since the form was loaded.
+        obj.save(update_fields=["ignored"])
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        # Its confirmation page lists every selected object; the bounded purge actions replace it.
+        actions.pop("delete_selected", None)
+        if not request.user.has_perm(f"{Redirect._meta.app_label}.add_redirect"):
+            actions.pop("create_redirects", None)
+        return actions
+
+    @admin.action(description=_("Ignore selected paths"), permissions=["change"])
+    def ignore_paths(self, request, queryset):
+        count = queryset.filter(ignored=False).update(ignored=True)
+        self.message_user(
+            request, ngettext("%(count)d path ignored.", "%(count)d paths ignored.", count) % {"count": count}
+        )
+
+    @admin.action(description=_("Stop ignoring selected paths"), permissions=["change"])
+    def unignore_paths(self, request, queryset):
+        count = queryset.filter(ignored=True).update(ignored=False)
+        self.message_user(
+            request,
+            ngettext("%(count)d path no longer ignored.", "%(count)d paths no longer ignored.", count)
+            % {"count": count},
+        )
+
+    @admin.action(description=_("Create redirects for selected paths"))
+    def create_redirects(self, request, queryset):
+        rows = list(queryset.order_by("-last_seen")[: MAX_REDIRECTS_PER_ACTION + 1])
+        if len(rows) > MAX_REDIRECTS_PER_ACTION:
+            self.message_user(
+                request,
+                gettext("Select at most %(count)d paths at a time.") % {"count": MAX_REDIRECTS_PER_ACTION},
+                messages.ERROR,
+            )
+            return None
+        if len(rows) == 1:
+            initial = {"source": rows[0].path}
+            if rows[0].site_id is not None:
+                initial["site_id"] = rows[0].site_id
+            return HttpResponseRedirect(f"{reverse('admin:seo_suite_redirects_redirect_add')}?{urlencode(initial)}")
+        form = CreateRedirectsForm(request.POST if "apply" in request.POST else None)
+        if form.is_valid():
+            self._create_rules(request, rows, form.cleaned_data["target"])
+            return None
+        context = {**self.admin_site.each_context(request), "opts": self.model._meta, "rows": rows, "form": form}
+        context["title"] = gettext("Create redirects")
+        return TemplateResponse(request, "seo_suite/admin/notfound_create_redirects.html", context)
+
+    def _create_rules(self, request, rows, target: str) -> None:
+        created, notes = [], []
+        with bulk_changes(using=router.db_for_write(Redirect)):
+            for row in rows:
+                if self._create_rule(row, target, notes):
+                    created.append(row.pk)
+        if created and self.has_change_permission(request):
+            NotFoundPath.objects.filter(pk__in=created).update(ignored=True)
+        self.message_user(
+            request,
+            ngettext("%(count)d redirect created.", "%(count)d redirects created.", len(created))
+            % {"count": len(created)},
+        )
+        for note in notes[:10]:
+            self.message_user(request, note, messages.WARNING)
+
+    @staticmethod
+    def _create_rule(row, target: str, notes: list[str]) -> bool:
+        """Validate and save one 301 rule for ``row``; problems and warnings go to ``notes``."""
+        rule = Redirect(source=row.path, target=target, status=301, site_id=row.site_id)
+        result = validate_rule(rule)
+        if result.errors:
+            details = "; ".join(str(message) for problems in result.errors.values() for message in problems)
+            notes.append(gettext("No redirect for %(path)s: %(errors)s") % {"path": row.path, "errors": details})
+            return False
+        try:
+            with transaction.atomic(using=router.db_for_write(Redirect)):
+                rule.save()
+        except IntegrityError:  # a rule for the path was added meanwhile
+            notes.append(gettext("No redirect for %(path)s: a rule for it already exists.") % {"path": row.path})
+            return False
+        notes.extend(f"{row.path}: {warning}" for warning in result.warnings)
+        return True

@@ -18,3 +18,22 @@ class RedirectsConfig(AppConfig):
         post_save.connect(on_rule_change, sender=Redirect, dispatch_uid="seo_suite_redirects_save")
         post_delete.connect(on_rule_change, sender=Redirect, dispatch_uid="seo_suite_redirects_delete")
         register_checks()
+        _register_purge_target()
+
+
+def _register_purge_target() -> None:
+    """``seo_purge notfound``: the 404 log, by ``NOT_FOUND_LOG_RETENTION_DAYS`` and ``NOT_FOUND_LOG_MAX_ROWS``."""
+    from seo_suite.maintenance import PurgeTarget, purge_registry
+
+    from .models import NotFoundPath
+
+    purge_registry.register(
+        PurgeTarget(
+            name="notfound",
+            queryset=NotFoundPath,
+            age_field="last_seen",
+            retention="NOT_FOUND_LOG_RETENTION_DAYS",
+            row_cap="NOT_FOUND_LOG_MAX_ROWS",
+            description="the 404 log (seo_suite.contrib.redirects)",
+        )
+    )
