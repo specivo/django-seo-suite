@@ -22,7 +22,7 @@ from django.utils.module_loading import import_string
 
 # Keys whose dict values are deep-merged with the project's values rather than
 # replaced wholesale.
-_DEEP_MERGE_KEYS = {"DEFAULTS", "SITE_DEFAULTS"}
+_DEEP_MERGE_KEYS = {"DEFAULTS", "SITE_DEFAULTS", "CHECKS"}
 
 DEFAULTS: dict[str, Any] = {
     # --- resolution ---
@@ -91,6 +91,14 @@ DEFAULTS: dict[str, Any] = {
     "SITEMAP_PAGE_SIZE": None,  # URLs per SeoSitemap page; None: Django's 50,000 (10,000 suits shared hosts)
     # --- IndexNow (see seo_suite/indexnow/) ---
     "INDEXNOW": {},  # {"KEY": "<8-128 of A-Za-z0-9->", "ENDPOINT": "indexnow", ...}; {} or no KEY = off
+    # --- seo_check (see seo_suite/checking/); read only by the command ---
+    "CHECKS": {
+        "URL_SOURCES": ["sitemaps", "seopath"],  # "objects" too, or dotted paths of callables yielding paths
+        "RULES": {},  # {"rule.id" or "prefix": "error" | "warning" | "info" | "off"}
+        "TITLE_LENGTH": (10, 60),  # characters, inclusive; outside: title.length (info)
+        "DESCRIPTION_LENGTH": (50, 160),  # characters, inclusive; outside: description.length (info)
+        "MAX_PAGE_BYTES": 5_000_000,  # larger bodies are not parsed (response.too_large)
+    },
 }
 
 # Paths the 404 log skips by default: scanner probes for software the site does

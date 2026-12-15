@@ -28,6 +28,10 @@ SIZES: dict[str, tuple[int, int]] = {
     # Adoption tools: records per side of seo_compare, paths of an in-process seo_snapshot.
     "compare_records": (100_000, 1_000_000),
     "snapshot_paths": (10_000, 100_000),
+    # seo_check: URLs resolved, paths rendered in-process, pages through the site-wide rules.
+    "check_urls": (100_000, 1_000_000),
+    "check_render": (10_000, 100_000),
+    "check_pages": (100_000, 1_000_000),
 }
 
 # The batch size every bulk write of the package uses (SQLite parameter limit,

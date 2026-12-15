@@ -60,6 +60,9 @@ class OptionsChanged(Exception):
 
 
 class WorkFile:
+    #: Tables created when the file is opened (a subclass may add its own).
+    schema = _SCHEMA
+
     def __init__(self, path: Path):
         self.path = Path(path)
         self.holder = uuid.uuid4().hex
@@ -68,7 +71,7 @@ class WorkFile:
         # A commit lost in a crash only leaves the committed length behind the output, which the
         # next run cuts back and fetches again: no fsync per commit needed.
         self.db.execute("PRAGMA synchronous=NORMAL")
-        self.db.executescript(_SCHEMA)
+        self.db.executescript(self.schema)
 
     def close(self) -> None:
         self.db.close()

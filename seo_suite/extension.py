@@ -105,6 +105,10 @@ from .sitemaps.videos import SitemapVideo, UnstableVideoURL  # noqa: E402
 # isort: split
 from .sitemaps.news import SitemapNews  # noqa: E402
 
+# --- seo_check rules ---
+# isort: split
+from .checking import Finding, Page, Rule, rule_registry  # noqa: E402
+
 if TYPE_CHECKING:  # static view of the lazy names below
     from .admin_actions import PurgeActionsMixin
     from .contrib.base import AbstractSeoColumns
@@ -202,6 +206,11 @@ __all__ = [
     "UnstableVideoURL",
     # sitemap news
     "SitemapNews",
+    # seo_check rules
+    "Rule",
+    "Finding",
+    "Page",
+    "rule_registry",
 ]
 
 
