@@ -42,6 +42,16 @@ class SeoViewMixin:
     seo_og_image = None
     #: Schema profile keys to render as JSON-LD for this view.
     seo_schema_profiles: list[str] = []
+    #: Headless hook (``seo_suite.headless.SeoMetadataView``). Define it as a method
+    #: ``get_seo_headless_object(self, request, *args, **kwargs)`` that returns the object whose
+    #: public metadata may be served for this view's URL, or ``None`` for a draft, an
+    #: unpublished or a missing object (the headless view then answers 404). It runs
+    #: after ``setup()`` and instead of ``dispatch()``, so it must do the publication
+    #: check itself. Left as ``None``, the headless view serves only the global, site,
+    #: path-rule and provider layers (``"partial": true``). A view with an access mixin
+    #: (``LoginRequiredMixin``...) or wrapped in a decorator gets 404 there unless it sets
+    #: ``seo_headless_public = True``.
+    get_seo_headless_object = None
 
     def get_seo_metadata(self, context=None) -> SeoMetadata:
         kwargs: dict[str, Any] = {}
