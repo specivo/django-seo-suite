@@ -1029,11 +1029,15 @@ class TestCodeReviewFixes:
         assert match("/c", 3).target == "/d"
 
     def test_bulk_create_upsert_updates_target_key(self):
+        from django.db import connection
+
         rule("/a", target="/b")
+        # MySQL and MariaDB upsert on any unique key and refuse unique_fields
+        target = ["match_key", "site_scope"] if connection.features.supports_update_conflicts_with_target else None
         Redirect.objects.bulk_create(
             [Redirect(source="/a", target="/z")],
             update_conflicts=True,
-            unique_fields=["match_key", "site_scope"],
+            unique_fields=target,
             update_fields=["target"],
         )
         assert Redirect.objects.get().target_key == normalise.target_key("/z")
