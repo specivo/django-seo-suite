@@ -149,6 +149,9 @@ class PurgeActionsMixin:
                 messages.ERROR,
             )
             return None
+        target = self._purge_target(request, required=False)
+        if target is not None:
+            target.run_after_purge()
         logger.info("Admin purge of %s by %s: %s rows deleted", label, request.user.get_username(), result.deleted)
         self.message_user(request, message, messages.SUCCESS)
         return result

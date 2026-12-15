@@ -19,6 +19,7 @@ class RedirectsConfig(AppConfig):
         post_delete.connect(on_rule_change, sender=Redirect, dispatch_uid="seo_suite_redirects_delete")
         register_checks()
         _register_purge_target()
+        _register_import_purge_target()
 
 
 def _register_purge_target() -> None:
@@ -35,5 +36,24 @@ def _register_purge_target() -> None:
             retention="NOT_FOUND_LOG_RETENTION_DAYS",
             row_cap="NOT_FOUND_LOG_MAX_ROWS",
             description="the 404 log (seo_suite.contrib.redirects)",
+        )
+    )
+
+
+def _register_import_purge_target() -> None:
+    """``seo_purge imports``: import state (F09) untouched for a day, and stored uploads left behind."""
+    from seo_suite.maintenance import PurgeTarget, purge_registry
+
+    from .imports import RETENTION_DAYS, remove_orphan_files
+    from .models import RedirectImport
+
+    purge_registry.register(
+        PurgeTarget(
+            name="imports",
+            queryset=RedirectImport,
+            age_field="updated_at",
+            retention=RETENTION_DAYS,
+            description="state of redirect imports and their stored uploads (seo_suite.contrib.redirects)",
+            after_purge=remove_orphan_files,
         )
     )

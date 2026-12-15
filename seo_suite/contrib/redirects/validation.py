@@ -42,8 +42,28 @@ class ValidationResult:
 def validate_rule(rule, *, raise_errors: bool = False) -> ValidationResult:
     """Check ``rule`` (a ``Redirect``, saved or not); normalise its source and language in place.
 
-    With ``raise_errors`` a ``ValidationError`` (keyed by field) is raised when
-    there are errors; warnings are returned either way.
+    The field checks of :func:`check_rule_fields`, then the checks that read the
+    database: duplicates, self redirects, loops and chains, URL patterns. With
+    ``raise_errors`` a ``ValidationError`` (keyed by field) is raised when there
+    are errors; warnings are returned either way.
+    """
+    result = check_rule_fields(rule)
+    if result.ok:
+        _check_duplicate(rule, result)
+        if rule.match_type == normalise.EXACT:
+            _check_chain(rule, result)
+            _check_url_pattern(rule, result)
+    if raise_errors and result.errors:
+        raise ValidationError(result.errors)
+    return result
+
+
+def check_rule_fields(rule) -> ValidationResult:
+    """The checks of :func:`validate_rule` that need no database: language, source, target.
+
+    Normalises ``source`` and ``language`` in place and, when there is no error,
+    computes the key columns (``compute_keys``). Bulk writers (the import) use it
+    for every row and walk loops for a whole batch at once instead of per rule.
     """
     result = ValidationResult()
     _check_language(rule, result)
@@ -51,12 +71,6 @@ def validate_rule(rule, *, raise_errors: bool = False) -> ValidationResult:
     target_ok = _check_target(rule, result)
     if source_ok and target_ok and result.ok:
         rule.compute_keys()
-        _check_duplicate(rule, result)
-        if rule.match_type == normalise.EXACT:
-            _check_chain(rule, result)
-            _check_url_pattern(rule, result)
-    if raise_errors and result.errors:
-        raise ValidationError(result.errors)
     return result
 
 
