@@ -60,6 +60,8 @@ DEFAULTS: dict[str, Any] = {
     "INDEXING_GUARD": False,  # True: noindex every page, header and robots.txt in this process
     "INDEXING_GUARD_HOSTS": [],  # non-production hosts (ALLOWED_HOSTS syntax); empty = every host
     "INDEXING_GUARD_ROBOTS_TXT": True,  # serve "Disallow: /" while the guard is active
+    # --- headless data (see seo_suite/headless.py) ---
+    "HEADLESS_FIELDS": None,  # keys of to_data() / SeoMetadataView; None = headless.DEFAULT_FIELDS
     # --- X-Robots-Tag header (see seo_suite/middleware.py) ---
     "ROBOTS_HEADER_RULES": [],  # [{"pattern": r"^/downloads/", "robots": "noindex", "content_types": [...]}]
     "ROBOTS_HEADER_FROM_METADATA": False,  # True: HTML pages also send their resolved robots as a header

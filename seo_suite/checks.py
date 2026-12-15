@@ -24,6 +24,7 @@ ID                        Level    Condition
 ``seo_suite.W032``        Warning  the guard is on but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
 ``seo_suite.E031``        Error    a ``robots`` value in ``DEFAULTS`` / ``SITE_DEFAULTS`` is not a valid robots value
 ``seo_suite.W033``        Warning  a settings ``robots`` value has directives with no effect in Google, or unknown ones
+``seo_suite.E045``        Error    ``HEADLESS_FIELDS`` is not ``None`` or a list of known keys, or has ``extra_head``
 ``seo_suite.E032``        Error    ``ROBOTS_HEADER_RULES`` / ``ROBOTS_HEADER_FROM_METADATA`` malformed
 ``seo_suite.W034``        Warning  a header rule matches every path (the whole site)
 ``seo_suite.W035``        Warning  a header rule pattern starts with ``.*`` (slow on long paths, and redundant)
@@ -483,6 +484,36 @@ def check_robots_values(app_configs=None, **kwargs) -> list[checks.CheckMessage]
     return messages
 
 
+# --- headless data (E045) --------------------------------------------------------------
+
+
+def check_headless_fields(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E045: ``HEADLESS_FIELDS`` must be ``None`` or a list/tuple of known keys; never ``extra_head``."""
+    from .headless import _NEVER_EXPOSED, FIELDS
+
+    value = _raw("HEADLESS_FIELDS")
+    if value is None:
+        return []
+    hint = f"Use None (the default keys) or a list of: {', '.join(FIELDS)}."
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        return [
+            checks.Error(
+                f"SEO_SUITE['HEADLESS_FIELDS'] = {value!r} is not a list; the default keys are served instead.",
+                hint=hint,
+                id="seo_suite.E045",
+            )
+        ]
+    bad = [name for name in value if name != "version" and (name not in FIELDS or name in _NEVER_EXPOSED)]
+    if not bad:
+        return []
+    return [
+        checks.Error(
+            f"SEO_SUITE['HEADLESS_FIELDS'] names keys that are unknown or never exposed: "
+            f"{', '.join(map(repr, bad))}. They are left out.",
+            hint=hint + " extra_head holds HTML and is never exposed.",
+            id="seo_suite.E045",
+        )
+    ]
 # --- X-Robots-Tag header (E032, W034) ---------------------------------------------
 
 
@@ -597,6 +628,7 @@ ALL_CHECKS = (
     check_indexing_guard_types,
     check_indexing_guard_config,
     check_robots_values,
+    check_headless_fields,
     # X-Robots-Tag header
     check_robots_header_settings,
     check_robots_header_config,
