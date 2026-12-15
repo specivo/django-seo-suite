@@ -46,6 +46,10 @@ ID                        Level    Condition
 ``seo_suite.W047``        Warning  ``SITEMAP_HIDDEN["public_index"]`` is ``False`` while some sections are public
 ``seo_suite.W048``        Warning  a hidden section's file is outside the folder of the hidden index
 ``seo_suite.W049``        Warning  the ``SITEMAP_HIDDEN`` ``secret_path_env`` variable is not set
+``seo_suite.E043``        Error    ``INDEXNOW["KEY"]`` is not 8-128 characters of ``A-Z a-z 0-9 -``
+``seo_suite.E044``        Error    ``INDEXNOW`` is malformed (endpoint, key location, timeout, ...)
+``seo_suite.W043``        Warning  an IndexNow key is set but no host can be built for the URLs
+``seo_suite.W044``        Warning  an IndexNow key is set but the key file is not served at ``/<KEY>.txt``
 ========================  =======  ===========================================================
 """
 
@@ -695,6 +699,10 @@ from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E40
 # isort: split
 from .sitemaps.checks import check_hidden_robots, check_hidden_sitemaps  # noqa: E402
 
+# --- IndexNow (E043, E044, W043, W044): seo_suite/indexnow/checks.py ---
+# isort: split
+from .indexnow.checks import check_indexnow_config, check_indexnow_settings  # noqa: E402
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -725,6 +733,9 @@ ALL_CHECKS = (
     # hidden sitemaps
     check_hidden_sitemaps,
     check_hidden_robots,
+    # IndexNow
+    check_indexnow_settings,
+    check_indexnow_config,
 )
 
 #: Checks that run only under ``manage.py check --deploy``.

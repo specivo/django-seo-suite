@@ -214,3 +214,7 @@ SEO_SUITE = {
 # RobotsTagMiddleware is installed for the whole suite: with the guard off (the
 # default) it must leave every response untouched. tests/test_guard.py turns it on.
 MIDDLEWARE = ["seo_suite.middleware.RobotsTagMiddleware", *MIDDLEWARE]
+
+# --- IndexNow queue (seo_suite.contrib.indexnow): inert until a test sets SEO_SUITE["INDEXNOW"]["KEY"] ---
+if not _flag("SEO_SUITE_TEST_NO_CONTRIB"):
+    INSTALLED_APPS.append("seo_suite.contrib.indexnow")

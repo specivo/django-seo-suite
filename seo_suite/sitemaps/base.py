@@ -266,6 +266,24 @@ class SeoSitemap(Sitemap):
         finally:
             _RUN.reset(token)
 
+    def _seo_listed_locations(self, items: list, site, protocol=None) -> list[tuple[Any, str]] | None:
+        """``(item, absolute URL)`` of every listed candidate of ``items`` (IndexNow).
+
+        The same rules as a page (``include_item``, ``SITEMAP_EXCLUDE``, noindex,
+        cross-host canonical); ``items`` are not checked against ``items()``.
+        ``None`` while the indexing guard is on for the sitemap's domain.
+        """
+        domain = self.get_domain(site)
+        if indexing_blocked(host=domain):
+            return None
+        token = _RUN.set(_Run(self, domain, self.get_seo_site_id(site)))
+        try:
+            entries = [entry for entry in self._seo_entries(list(items)) if entry.excluded is None]
+            scheme = self.get_protocol(protocol)
+            return [(entry.item, f"{scheme}://{domain}{self._location(entry.django_item)}") for entry in entries]
+        finally:
+            _RUN.reset(token)
+
     def _seo_run(self) -> _Run | None:
         run = _RUN.get()
         return run if run is not None and run.sitemap is self else None

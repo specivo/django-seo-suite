@@ -80,6 +80,8 @@ DEFAULTS: dict[str, Any] = {
     "SITEMAP_CACHE_TTL": 0,  # seconds a rendered sitemap page is cached; 0 = render on every request
     # --- hidden sitemaps (see seo_suite/sitemaps/hidden.py) ---
     "SITEMAP_HIDDEN": {},  # {"secret_path": "<secret>", "sections": [...], ...}; {} = every section is public
+    # --- IndexNow (see seo_suite/indexnow/) ---
+    "INDEXNOW": {},  # {"KEY": "<8-128 of A-Za-z0-9->", "ENDPOINT": "indexnow", ...}; {} or no KEY = off
 }
 
 # Settings expressed as dotted import strings, resolved lazily to objects.
