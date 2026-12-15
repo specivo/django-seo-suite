@@ -23,7 +23,7 @@ MAX_HOPS = 10
 
 #: The ``language`` column's length.
 LANGUAGE_MAX_LENGTH = 10
-_LANGUAGE = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{1,8})*$")
+LANGUAGE_PATTERN = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{1,8})*$")
 
 
 @dataclass
@@ -62,7 +62,7 @@ def validate_rule(rule, *, raise_errors: bool = False) -> ValidationResult:
 
 def _check_language(rule, result: ValidationResult) -> None:
     rule.language = normalise.normalise_language(rule.language)
-    if rule.language and (len(rule.language) > LANGUAGE_MAX_LENGTH or not _LANGUAGE.match(rule.language)):
+    if rule.language and (len(rule.language) > LANGUAGE_MAX_LENGTH or not LANGUAGE_PATTERN.match(rule.language)):
         result.error("language", _("Enter a language code such as en or pt-br, or leave it blank for all languages."))
 
 
