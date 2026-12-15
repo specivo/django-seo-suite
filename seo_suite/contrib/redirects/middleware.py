@@ -14,7 +14,9 @@ logger and the original 404 is returned.
 from __future__ import annotations
 
 import logging
+import time
 
+from django.conf import settings
 from django.core.exceptions import DisallowedRedirect
 from django.http import (
     HttpResponse,
@@ -23,8 +25,8 @@ from django.http import (
     HttpResponseRedirect,
 )
 from django.http.response import HttpResponseRedirectBase
-from django.urls import get_script_prefix
 from django.utils import translation
+from django.utils.cache import patch_vary_headers
 from django.utils.deprecation import MiddlewareMixin
 
 from ...sites import get_current_site_id
@@ -33,33 +35,25 @@ from .lookup import RedirectMatch, match
 
 logger = logging.getLogger("seo_suite")
 
+#: Errors of the lookup are logged at most once per this many seconds.
+ERROR_LOG_INTERVAL = 60.0
+_next_error_log = 0.0
 
-class HttpResponseTemporaryRedirect(HttpResponseRedirectBase):
+
+class _HttpResponseTemporaryRedirect(HttpResponseRedirectBase):
     status_code = 307
 
 
-class HttpResponsePermanentRedirect308(HttpResponseRedirectBase):
+class _HttpResponsePermanentRedirect308(HttpResponseRedirectBase):
     status_code = 308
 
 
 _REDIRECT_CLASSES = {
     301: HttpResponsePermanentRedirect,
     302: HttpResponseRedirect,
-    307: HttpResponseTemporaryRedirect,
-    308: HttpResponsePermanentRedirect308,
+    307: _HttpResponseTemporaryRedirect,
+    308: _HttpResponsePermanentRedirect308,
 }
-
-
-def build_location(found: RedirectMatch, query_string: str = "") -> str:
-    """The ``Location`` of a match: the script prefix before an internal target, the query string if kept."""
-    location = found.target
-    if found.is_internal:
-        location = get_script_prefix().rstrip("/") + location
-    if found.keep_query and query_string:
-        location, hash_mark, fragment = location.partition("#")
-        location += ("&" if "?" in location else "?") + query_string
-        location += hash_mark + fragment
-    return location
 
 
 def build_response(found: RedirectMatch, query_string: str = "") -> HttpResponse | None:
@@ -72,10 +66,33 @@ def build_response(found: RedirectMatch, query_string: str = "") -> HttpResponse
     if response_class is None:
         return None
     try:
-        return response_class(build_location(found, query_string))
+        return response_class(found.location(query_string))
     except DisallowedRedirect:
-        logger.warning("seo_suite: redirect %s has a target Django refuses; answering 404", found.rule_id)
+        _log_error("seo_suite: redirect %s has a target Django refuses; answering 404", found.rule_id, exc=False)
         return None
+
+
+def _log_error(message: str, *args, exc: bool = True) -> None:
+    """Log at most once per :data:`ERROR_LOG_INTERVAL`: every 404 of a visitor can reach this."""
+    global _next_error_log
+    now = time.monotonic()
+    if now < _next_error_log:
+        return
+    _next_error_log = now + ERROR_LOG_INTERVAL
+    (logger.exception if exc else logger.warning)(message, *args)
+
+
+def _copy_vary(original: HttpResponse, response: HttpResponse) -> None:
+    """Keep the 404's ``Vary`` and add what rule choice depends on, so shared caches do not mix them up.
+
+    The rule depends on the language (``Accept-Language`` or the language
+    cookie, through ``LocaleMiddleware``); the site comes from the host, which
+    every cache keys on.
+    """
+    if original.has_header("Vary"):
+        response["Vary"] = original["Vary"]
+    if settings.USE_I18N:
+        patch_vary_headers(response, ("Accept-Language", "Cookie"))
 
 
 class RedirectMiddleware(MiddlewareMixin):
@@ -87,9 +104,12 @@ class RedirectMiddleware(MiddlewareMixin):
         try:
             redirect = self._redirect(request)
         except Exception:  # noqa: BLE001 - a broken rule must not break the page
-            logger.exception("seo_suite: redirect lookup failed for %r", getattr(request, "path_info", ""))
+            _log_error("seo_suite: redirect lookup failed; answering 404")
             return response
-        return response if redirect is None else redirect
+        if redirect is None:
+            return response
+        _copy_vary(response, redirect)
+        return redirect
 
     @staticmethod
     def _redirect(request) -> HttpResponse | None:

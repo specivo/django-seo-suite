@@ -21,14 +21,20 @@ import time
 from dataclasses import dataclass, field
 
 from django.conf import settings
+from django.db import router
 from django.utils import timezone
 
-from ..base import rule_specificity
 from . import normalise
 from .validation import MAX_HOPS
 
 #: Largest ``__in`` list a command sends (under SQLite's old limit of 999 parameters).
-MAX_IN = 500
+#: Keys per ``IN (...)`` list: below MySQL/MariaDB's ``eq_range_index_dive_limit`` (200),
+#: so the index is probed whatever the table statistics say.
+MAX_IN = 150
+#: Largest batch of rules examined at once.
+MAX_BATCH = 500
+#: Most rule ids one run accepts (the admin action's limit).
+MAX_IDS = 1000
 _FIELDS = (
     "id",
     "source",
@@ -72,15 +78,22 @@ def _site_languages() -> list[str]:
     return sorted({normalise.normalise_language(code) for code, _name in getattr(settings, "LANGUAGES", [])})
 
 
+def _covers(outer: str, inner: str) -> bool:
+    """Every request a rule for language ``inner`` answers is also answered by one for ``outer``."""
+    return not outer or outer == inner or inner.split("-", 1)[0] == outer
+
+
 def _overlaps(a: _Row, b: _Row) -> bool:
     sites = a.site_scope == 0 or b.site_scope == 0 or a.site_scope == b.site_scope
-    languages = not a.language or not b.language or a.language == b.language
+    languages = _covers(a.language, b.language) or _covers(b.language, a.language)
     return sites and languages
 
 
 def _finer(a: _Row, b: _Row) -> bool:
     """``b`` applies to only part of the requests ``a`` answers (one site or language of many)."""
-    return (a.site_scope == 0 and b.site_scope != 0) or (not a.language and bool(b.language))
+    site_finer = a.site_scope == 0 and b.site_scope != 0
+    language_finer = a.language != b.language and _covers(a.language, b.language)
+    return site_finer or language_finer
 
 
 class _Flattener:
@@ -90,13 +103,16 @@ class _Flattener:
         self.model = Redirect
         self.dry_run = dry_run
         self.report = report
-        self.languages = _site_languages()
+        # LANGUAGES, plus every language a stored rule uses (a rule may name one LANGUAGES lacks).
+        stored = Redirect.objects.exclude(language="").values_list("language", flat=True).distinct()
+        self.languages = sorted(set(_site_languages()) | set(stored))
 
     # --- next hop -------------------------------------------------------------
 
     def _rules_for(self, paths: set[str], extra_languages: set[str]) -> dict[str, list[_Row]]:
         """Enabled exact rules for each path, every site and language (``MAX_IN`` keys per query)."""
-        languages = sorted(set(self.languages) | extra_languages)
+        extra = extra_languages | {lang.split("-", 1)[0] for lang in extra_languages}
+        languages = sorted(set(self.languages) | extra)
         keys = {normalise.match_key(normalise.EXACT, lang, path) for path in paths for lang in ["", *languages]}
         found: dict[str, list[_Row]] = {}
         keys = sorted(keys)
@@ -113,7 +129,7 @@ class _Flattener:
         overlapping = [b for b in candidates if b.id != a.id and _overlaps(a, b)]
         if not overlapping or any(_finer(a, b) for b in overlapping):
             return None
-        return max(overlapping, key=lambda b: rule_specificity(b, a.site_id, a.language))
+        return max(overlapping, key=lambda b: normalise.specificity(b.site_id, b.language, a.site_id, a.language))
 
     # --- one batch ------------------------------------------------------------
 
@@ -167,21 +183,31 @@ class _Flattener:
             self.report.changes.append((row.id, row.target, new_target))
 
 
+def _wanted(row: _Row, match_type: str, enabled: bool, auto_created: bool, auto_only: bool) -> bool:
+    if match_type != normalise.EXACT or not enabled or not row.target_key:
+        return False
+    return row.status in _REDIRECT_STATUSES and (auto_created or not auto_only)
+
+
 def _batches(model, *, batch_size: int, ids, auto_only: bool):
-    last = 0
-    while True:
-        qs = model.objects.filter(
-            pk__gt=last, match_type=normalise.EXACT, enabled=True, status__in=_REDIRECT_STATUSES
-        ).exclude(target_key="")
-        if auto_only:
-            qs = qs.filter(auto_created=True)
-        if ids is not None:
-            qs = qs.filter(pk__in=ids)
-        rows = [_Row(*values) for values in qs.order_by("pk").values_list(*_FIELDS)[:batch_size]]
-        if not rows:
-            return
-        yield rows
-        last = rows[-1].id
+    """Rules to flatten in pk order. Only the pk is filtered in SQL, so every backend walks the
+    primary key instead of sorting an index range per batch; the rest is decided here."""
+    extra = ("match_type", "enabled", "auto_created")
+    id_chunks = [None] if ids is None else [ids[i : i + MAX_IN] for i in range(0, len(ids), MAX_IN)]
+    for chunk in id_chunks:
+        last = 0
+        while True:
+            qs = model.objects.filter(pk__gt=last)
+            if chunk is not None:
+                qs = qs.filter(pk__in=chunk)
+            values = list(qs.order_by("pk").values_list(*_FIELDS, *extra)[:batch_size])
+            if not values:
+                break
+            last = values[-1][0]
+            width = len(_FIELDS)
+            rows = [_Row(*v[:width]) for v in values]
+            rows = [row for row, v in zip(rows, values, strict=True) if _wanted(row, *v[width:], auto_only)]
+            yield rows, len(values) == batch_size
 
 
 def flatten_redirects(
@@ -192,23 +218,31 @@ def flatten_redirects(
     auto_only: bool = False,
     ids=None,
 ) -> FlattenReport:
-    """Point chained rules at the end of their chain. ``ids`` limits the run to those rules (≤ ``MAX_IN``)."""
+    """Point chained rules at the end of their chain. ``ids`` limits the run to those rules (≤ :data:`MAX_IDS`).
+
+    The cache is invalidated once at the end, also when the run stops early or fails.
+    """
     from seo_suite.cache import invalidate_redirects
 
     from .models import Redirect
 
-    batch_size = max(1, min(int(batch_size), MAX_IN))
+    batch_size = max(1, min(int(batch_size), MAX_BATCH))
     if ids is not None:
-        ids = list(ids)[:MAX_IN]
+        ids = sorted(set(ids))
+        if len(ids) > MAX_IDS:
+            raise ValueError(f"flatten_redirects takes at most {MAX_IDS} ids, got {len(ids)}")
     report = FlattenReport()
     flattener = _Flattener(dry_run=dry_run, report=report)
     started = time.monotonic()
-    for rows in _batches(Redirect, batch_size=batch_size, ids=ids, auto_only=auto_only):
-        report.examined += len(rows)
-        flattener.apply(rows)
-        if max_seconds is not None and time.monotonic() - started >= max_seconds and len(rows) == batch_size:
-            report.done = False
-            break
-    if report.changed and not dry_run:
-        invalidate_redirects()
+    try:
+        for rows, more in _batches(Redirect, batch_size=batch_size, ids=ids, auto_only=auto_only):
+            report.examined += len(rows)
+            if rows:
+                flattener.apply(rows)
+            if more and max_seconds is not None and time.monotonic() - started >= max_seconds:
+                report.done = False
+                break
+    finally:
+        if report.changed and not dry_run:
+            invalidate_redirects(using=router.db_for_write(Redirect))
     return report

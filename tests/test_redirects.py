@@ -14,8 +14,9 @@ from django.test import Client, override_settings
 if not _apps.is_installed("seo_suite.contrib.redirects"):
     pytest.skip("redirects contrib app not installed", allow_module_level=True)
 
-from seo_suite.contrib.redirects import RedirectMatch, hits, lookup, match, normalise  # noqa: E402
+from seo_suite.contrib.redirects import RedirectMatch, hits, lookup, match, middleware, normalise  # noqa: E402
 from seo_suite.contrib.redirects.models import Redirect  # noqa: E402
+from seo_suite.contrib.redirects.regex import MAX_REGEX_PATH  # noqa: E402
 from seo_suite.contrib.redirects.validation import MAX_HOPS, validate_rule  # noqa: E402
 
 pytestmark = pytest.mark.django_db
@@ -30,6 +31,8 @@ HITS_ON = {"REDIRECTS_TRACK_HITS": True}
 def _fresh_state():
     lookup.reset_regex_memo()
     hits.reset()
+    lookup._last_logged.clear()
+    middleware._next_error_log = 0.0
     yield
     lookup.reset_regex_memo()
     hits.reset()
@@ -116,12 +119,22 @@ class TestMatch:
     def test_exact_match(self):
         r = rule("/old", target="/new/", status=301)
         found = match("/old/", None)
-        assert found == RedirectMatch(r.pk, 301, "/new/", True, True, "exact")
+        assert found == RedirectMatch(
+            rule_id=r.pk, status=301, target="/new/", keep_query=True, is_internal=True, match_type="exact"
+        )
 
     def test_trailing_slash_and_encoding_equivalence(self):
         rule("/caf%C3%A9/menu/")
         assert match("/café/menu", None) is not None
-        assert match("/caf%c3%a9/menu/", None) is not None
+        assert match("/café//menu/", None) is not None
+
+    def test_request_path_is_not_decoded_twice(self):
+        # path_info is already decoded: a literal "%2F" in it is not a slash
+        rule("/a/b")
+        assert match("/a/b", None) is not None
+        assert match("/a%2Fb", None) is None
+        rule("/x%252Fy")
+        assert match("/x%2Fy", None) is not None
 
     def test_case_sensitive(self):
         rule("/About")
@@ -186,6 +199,8 @@ class TestMatch:
             match("/nothing", None)
             with django_assert_num_queries(0):
                 assert match("/p", None) is not None
+            # a path without a rule is not cached (every visitor path would take an entry)
+            with django_assert_num_queries(1):
                 assert match("/nothing", None) is None
 
     def test_cache_expires_when_a_rule_changes(self, django_capture_on_commit_callbacks):
@@ -299,13 +314,49 @@ class TestRegex:
         with seo_suite(**REGEX_ON, **CACHE_ON):
             match("/r/a", None)
             lookup.reset_regex_memo()  # another process: the rules come from the cache
-            with django_assert_num_queries(0):
+            with django_assert_num_queries(1):  # only the exact lookup, which found nothing
                 assert match("/r/a", None).target == "/n/a"
 
     def test_long_paths_never_tested(self):
         rule(r"/(.*)", target="/n/", match_type="regex")
         with seo_suite(**REGEX_ON):
+            assert match("/" + "a" * (MAX_REGEX_PATH - 1), None) is not None
+            assert match("/" + "a" * MAX_REGEX_PATH, None) is None
             assert match("/" + "a" * 2000, None) is None
+
+    @pytest.mark.parametrize(
+        ("pattern", "path"),
+        [
+            (r"/blog/([^/]+)\.html", "/blog/" + "-" * 505),
+            (r"/a/([^/]*)/(.*)", "/a/" + "x" * 505),
+            (r"/(?:[a-z]+-)?(\d+)", "/" + "a-" * 255),
+            (r"/shop/(.*)", "/shop/" + "z" * 505),
+        ],
+    )
+    def test_allowed_pattern_on_long_path_is_fast(self, pattern, path):
+        import time
+
+        rule(pattern, target="/n/", match_type="regex")
+        with seo_suite(**REGEX_ON):
+            match("/warm", None)
+            started = time.perf_counter()
+            match(path + "!", None)
+            assert time.perf_counter() - started < 0.05
+
+    def test_dot_segments_in_expansion_refused(self):
+        rule(r"/r/(.*)", target=r"/n/\1", match_type="regex")
+        with seo_suite(**REGEX_ON):
+            assert match("/r/../../admin", None) is None
+            assert match("/r/a.b/c", None).target == "/n/a.b/c"
+
+    def test_unsafe_target_is_logged_once(self, caplog):
+        # saved without validation (the admin refuses "/\1"): "(.*)" captures the leading "/"
+        rule(r"(.*)", target=r"/\1", match_type="regex")
+        with seo_suite(**REGEX_ON), caplog.at_level(logging.WARNING, logger="seo_suite"):
+            for n in range(5):
+                assert match(f"/evil{n}.example/x", None) is None
+        assert caplog.text.count("unsafe target") == 1
+        assert "evil" not in caplog.text
 
 
 # --- middleware -----------------------------------------------------------------
@@ -721,6 +772,29 @@ class TestAdmin:
         assert r.source == r"/old/(.*)"
         assert editor_client.post(f"{ADMIN}{r.pk}/delete/", {"post": "yes"}).status_code == 403
 
+    def test_editor_cannot_turn_exact_into_regex(self, editor_client):
+        r = rule("/old")
+        response = editor_client.post(f"{ADMIN}{r.pk}/change/", _form(source=r"/old/(.*)", match_type="regex"))
+        assert response.status_code == 200  # form error
+        r.refresh_from_db()
+        assert r.match_type == "exact"
+
+    def test_editor_cannot_save_as_new_regex(self, editor_client):
+        r = rule("/old")
+        editor_client.post(
+            f"{ADMIN}{r.pk}/change/", {**_form(source=r"/o/(.*)", match_type="regex"), "_saveasnew": "1"}
+        )
+        assert not Redirect.objects.filter(match_type="regex").exists()
+
+    def test_editor_bulk_delete_with_regex_refused(self, editor_client):
+        exact = rule("/a")
+        regex = rule(r"/r/(.*)", match_type="regex")
+        response = editor_client.post(
+            ADMIN, {"action": "delete_selected", "_selected_action": [exact.pk, regex.pk], "post": "yes"}
+        )
+        assert response.status_code == 403
+        assert Redirect.objects.filter(pk=regex.pk).exists()
+
     def test_superuser_can_add_regex(self, superuser_client):
         superuser_client.post(ADMIN + "add/", _form(source=r"/old/(.*)", target=r"/new/\1", match_type="regex"))
         assert Redirect.objects.filter(match_type="regex").exists()
@@ -808,3 +882,68 @@ class TestChecks:
         assert DEFAULTS["REDIRECTS_REGEX"] is False
         assert DEFAULTS["REDIRECTS_TRACK_HITS"] is False
 
+
+class TestReviewFixes:
+    def test_length_checked_after_encoding(self):
+        r = Redirect(source="/" + "é" * 400, target="/n/")
+        with pytest.raises(ValidationError) as exc:
+            r.full_clean()
+        assert "source" in exc.value.message_dict
+
+    def test_language_longer_than_the_column(self):
+        r = Redirect(source="/a", target="/n/", language="en-abcdefgh")
+        with pytest.raises(ValidationError) as exc:
+            r.full_clean()
+        assert "language" in exc.value.message_dict
+
+    def test_base_language_rule_answers_regional_requests(self):
+        r = rule("/p", target="/en/", language="en")
+        rule("/p", target="/all/")
+        assert match("/p", None, "en-us").rule_id == r.pk
+        assert match("/p", None, "en_GB").rule_id == r.pk
+        assert match("/p", None, "de").target == "/all/"
+
+    def test_exact_language_beats_base_language(self):
+        rule("/p", target="/en/", language="en")
+        exact = rule("/p", target="/en-us/", language="en-us")
+        assert match("/p", None, "en-us").rule_id == exact.pk
+
+    def test_site_outweighs_language(self):
+        site = rule("/p", target="/site/", site_id=1)
+        rule("/p", target="/lang/", language="en-us")
+        assert match("/p", 1, "en-us").rule_id == site.pk
+
+    def test_redirect_keeps_vary_and_varies_on_language(self, client, settings):
+        rule("/old", target="/new/")
+        settings.USE_I18N = True
+        response = Client().get("/old")
+        assert response.status_code == 301
+        vary = response.headers.get("Vary", "")
+        assert "Accept-Language" in vary
+        assert "Cookie" in vary
+
+    def test_lookup_survives_a_failing_cache(self, django_assert_num_queries):
+        rule("/p")
+        with seo_suite(**CACHE_ON), mock.patch("seo_suite.cache._cache") as broken:
+            broken.return_value.get.side_effect = ConnectionError("down")
+            broken.return_value.set.side_effect = ConnectionError("down")
+            broken.return_value.add.side_effect = ConnectionError("down")
+            with django_assert_num_queries(1):
+                assert match("/p", None) is not None
+
+    def test_failure_logs_are_throttled(self, client, caplog):
+        with mock.patch.object(lookup, "query_exact_rule", side_effect=DatabaseError("down")):
+            with caplog.at_level(logging.ERROR, logger="seo_suite"):
+                for _ in range(5):
+                    assert client.get("/old").status_code == 404
+        assert caplog.text.count("redirect lookup failed") == 1
+
+    def test_bulk_changes_invalidates_once(self, django_capture_on_commit_callbacks):
+        from seo_suite.contrib.redirects import bulk_changes
+
+        rule("/a")
+        rule("/b")
+        with django_capture_on_commit_callbacks() as callbacks:
+            with bulk_changes():
+                Redirect.objects.all().delete()
+        assert len(callbacks) == 1

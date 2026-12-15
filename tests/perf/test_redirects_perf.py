@@ -158,8 +158,11 @@ def test_regex_evaluation(redirect_data, perf_report):
         rules = lookup.regex_rules()
         assert len(rules) == REGEX_RULES
         timing = time_rounds(lambda: lookup._regex_match(path, 2, "en"), rounds=200, warmup=5)
-    perf_report.add("300 regex rules on a 200-char path, median / worst",
-                    f"{timing.median * 1000:.3f} / {timing.worst * 1000:.3f} ms", "≤ 1 ms (fail > 3 ms)")
+    perf_report.add(
+        "300 regex rules on a 200-char path, median / worst",
+        f"{timing.median * 1000:.3f} / {timing.worst * 1000:.3f} ms",
+        "≤ 1 ms (fail > 3 ms)",
+    )
     assert timing.median < 0.003
 
 

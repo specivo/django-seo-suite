@@ -1,15 +1,24 @@
 """Regex rules: compiling, the backtracking heuristic, and safe target expansion.
 
 Python's ``re`` has no timeout, so a pattern that backtracks badly would hold a
-worker for as long as it runs. Regex rules are therefore off by default
-(``REDIRECTS_REGEX``), need their own permission, are capped at
-:data:`MAX_PATTERN_LENGTH` characters, are only tried on paths up to
-:data:`~seo_suite.contrib.redirects.normalise.MAX_LENGTH` characters, and are
-refused at save time when :func:`pattern_problem` finds a shape known to
-backtrack: a variable-length repeat inside another repeat (``(a+)+``), an
-alternation inside a repeat whose branches may start alike (``(a|ab)*``), or
-more than :data:`MAX_WILDCARDS` unbounded repeats that can each match ``/``
-(``.*/.*/.*``). The heuristic is conservative, not a proof.
+worker for as long as it runs. A timeout engine (``regex`` with ``timeout=``,
+or ``re2``) would need a new dependency, which the package does not take.
+Instead, regex rules are off by default (``REDIRECTS_REGEX``), need their own
+permission, are capped at :data:`MAX_PATTERN_LENGTH` characters, are only
+tried on paths up to :data:`MAX_REGEX_PATH` characters, and are refused at save
+time when :func:`pattern_problem` finds a shape that can backtrack:
+
+- a variable repeat inside another repeat (``(a+)+``, ``(\\w+\\s?)+``);
+- alternatives inside a repeat that may start alike (``(a|ab)*``);
+- two variable repeats next to each other whose first characters overlap
+  (``[^/]*[^/]*``, ``\\w+\\d*``);
+- more than :data:`MAX_WIDE_REPEATS` wide repeats (``*``, ``+``, ``{n,}``, or a
+  range wider than :data:`WIDE_SPAN`), whatever characters they match;
+- narrow repeats (``?``, ``{1,4}``) whose combinations exceed :data:`MAX_NARROW_PRODUCT`.
+
+With at most two wide repeats, the worst case is quadratic in the path length,
+and the path is at most :data:`MAX_REGEX_PATH` characters. The heuristic is
+conservative, not a proof.
 """
 
 from __future__ import annotations
@@ -30,14 +39,29 @@ except ImportError:  # pragma: no cover - Python 3.10
     import sre_parse as _sre_parse
 
 MAX_PATTERN_LENGTH = 200
-#: Unbounded repeats that can match ``/``; three make matching cubic in the path length.
-MAX_WILDCARDS = 2
+#: Longest normalised path tested against regex rules; a longer path is no regex match.
+MAX_REGEX_PATH = 512
+#: A repeat whose range is wider than this (or unbounded) counts as wide.
+WIDE_SPAN = 8
+#: Wide repeats allowed in one pattern: two keep the worst case quadratic.
+MAX_WIDE_REPEATS = 2
+#: Largest product of (span + 1) over the narrow repeats of one pattern.
+MAX_NARROW_PRODUCT = 1024
 
 _MAXREPEAT = _sre_constants.MAXREPEAT
 _REPEATS = {"MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"}
-_SLASH = ord("/")
-_SLASH_CATEGORIES = {"CATEGORY_NOT_DIGIT", "CATEGORY_NOT_WORD", "CATEGORY_NOT_SPACE"}
 _GROUP_REF = re.compile(r"\\(?:g<([^>]*)>|([0-9]{1,2}))")
+_DOT_SEGMENT = re.compile(r"(^|/)\.{1,2}(/|$)")
+#: Characters the overlap test tries: printable ASCII plus a few others.
+_PROBES = tuple(chr(c) for c in range(32, 127)) + ("\u00e9", "\u4e2d", "\u00a0")
+_CATEGORY_TESTS = {
+    "CATEGORY_DIGIT": str.isdigit,
+    "CATEGORY_NOT_DIGIT": lambda c: not c.isdigit(),
+    "CATEGORY_WORD": lambda c: c.isalnum() or c == "_",
+    "CATEGORY_NOT_WORD": lambda c: not (c.isalnum() or c == "_"),
+    "CATEGORY_SPACE": str.isspace,
+    "CATEGORY_NOT_SPACE": lambda c: not c.isspace(),
+}
 
 
 def _op(item) -> str:
@@ -71,50 +95,81 @@ def _walk(items):
             yield from _walk(child)
 
 
+def _sequences(items):
+    """Every sequence of items: the pattern itself and each list below it."""
+    yield items
+    for item in items:
+        for child in _children(_op(item), item[1]):
+            yield from _sequences(child)
+
+
 def _is_variable_repeat(item) -> bool:
     return _op(item) in _REPEATS and item[1][0] != item[1][1]
 
 
-def _is_unbounded(item) -> bool:
-    return _op(item) in _REPEATS and item[1][1] == _MAXREPEAT
+def _span(item) -> int:
+    low, high = item[1][0], item[1][1]
+    return _MAXREPEAT if high == _MAXREPEAT else high - low
 
 
-def _set_matches_slash(members) -> bool:
-    negate = any(str(op) == "NEGATE" for op, _av in members)
-    hit = False
+# --- first characters (for the overlap test) -------------------------------------
+
+
+def _set_test(members):
+    tests = []
+    negate = False
     for op, av in members:
         name = str(op)
-        if name == "LITERAL" and av == _SLASH:
-            hit = True
-        elif name == "RANGE" and av[0] <= _SLASH <= av[1]:
-            hit = True
-        elif name == "CATEGORY" and str(av) in _SLASH_CATEGORIES:
-            hit = True
-    return not hit if negate else hit
+        if name == "NEGATE":
+            negate = True
+        elif name == "LITERAL":
+            tests.append(lambda c, av=av: ord(c) == av)
+        elif name == "RANGE":
+            tests.append(lambda c, av=av: av[0] <= ord(c) <= av[1])
+        elif name == "CATEGORY":
+            tests.append(_CATEGORY_TESTS.get(str(av), lambda c: True))
+        else:
+            tests.append(lambda c: True)  # unknown: assume it matches
+    return lambda c: negate != any(test(c) for test in tests)
 
 
-_LEAF_SLASH = {
-    "LITERAL": lambda av: av == _SLASH,
-    "NOT_LITERAL": lambda av: av != _SLASH,
-    "ANY": lambda av: True,
-    "IN": _set_matches_slash,
-    "AT": lambda av: False,
-    "GROUPREF": lambda av: False,
+_LEAF_TESTS = {
+    "LITERAL": lambda av: lambda c: ord(c) == av,
+    "NOT_LITERAL": lambda av: lambda c: ord(c) != av,
+    "ANY": lambda av: lambda c: c != "\n",
+    "IN": _set_test,
 }
 
 
-def _item_matches_slash(item) -> bool:
-    op, av = _op(item), item[1]
-    leaf = _LEAF_SLASH.get(op)
-    if leaf is not None:
-        return leaf(av)
-    children = _children(op, av)
-    return not children or any(_can_match_slash(child) for child in children)
+def _first_chars(items) -> frozenset:
+    """The probe characters a sub-pattern can start with (conservative: unknown means all)."""
+    for item in items:
+        op, av = _op(item), item[1]
+        if op == "AT":
+            continue
+        leaf = _LEAF_TESTS.get(op)
+        if leaf is not None:
+            test = leaf(av)
+            return frozenset(c for c in _PROBES if test(c))
+        if op in _REPEATS:
+            return _first_chars(av[2])
+        children = _children(op, av)
+        if not children:
+            return frozenset(_PROBES)
+        return frozenset().union(*(_first_chars(child) for child in children))
+    return frozenset()
 
 
-def _can_match_slash(items) -> bool:
-    """Whether a parsed sub-pattern may consume a ``/`` (conservative: unknown means yes)."""
-    return any(_item_matches_slash(item) for item in items)
+def _as_repeat(item):
+    """``item`` as a variable repeat: itself, or a group around a single one (``([^/]*)``)."""
+    if _is_variable_repeat(item):
+        return item
+    if _op(item) == "SUBPATTERN" and len(item[1][-1]) == 1:
+        return _as_repeat(item[1][-1][0])
+    return None
+
+
+# --- the rules -----------------------------------------------------------------
 
 
 def _branches_overlap(branches) -> bool:
@@ -130,8 +185,7 @@ def _branches_overlap(branches) -> bool:
 def _repeat_problem(item) -> str | None:
     if item[1][1] <= 1:
         return None
-    body = item[1][2]
-    for inner in _walk(body):
+    for inner in _walk(item[1][2]):
         if _is_variable_repeat(inner):
             return _("a repeated group contains another variable repeat, as in (a+)+")
         if _op(inner) == "BRANCH" and _branches_overlap(inner[1][1]):
@@ -139,21 +193,44 @@ def _repeat_problem(item) -> str | None:
     return None
 
 
+def _adjacent_problem(parsed) -> str | None:
+    """Two variable repeats in a row (anchors aside) that can start with the same character."""
+    for sequence in _sequences(parsed):
+        previous = None
+        for item in sequence:
+            if _op(item) == "AT":
+                continue
+            current = _as_repeat(item)
+            if current is not None and previous is not None:
+                if _first_chars(previous[1][2]) & _first_chars(current[1][2]):
+                    return _("two repeats in a row can match the same characters, as in [^/]*[^/]*")
+            previous = current
+    return None
+
+
+def _size_problem(repeats) -> str | None:
+    wide = [item for item in repeats if _span(item) > WIDE_SPAN]
+    if len(wide) > MAX_WIDE_REPEATS:
+        return _(
+            "more than %(count)s open-ended repeats (*, +, {n,} or a range wider than %(span)s); "
+            "match fixed parts literally or use bounded ranges"
+        ) % {"count": MAX_WIDE_REPEATS, "span": WIDE_SPAN}
+    product = 1
+    for item in repeats:
+        if _span(item) <= WIDE_SPAN:
+            product *= _span(item) + 1
+    if product > MAX_NARROW_PRODUCT:
+        return _("too many optional or ranged parts (?, {m,n}) in one pattern")
+    return None
+
+
 def _structure_problem(parsed) -> str | None:
-    wildcards = 0
-    for item in _walk(parsed):
-        if _op(item) not in _REPEATS:
-            continue
+    repeats = [item for item in _walk(parsed) if _is_variable_repeat(item)]
+    for item in repeats:
         problem = _repeat_problem(item)
         if problem:
             return problem
-        if _is_unbounded(item) and _can_match_slash(item[1][2]):
-            wildcards += 1
-    if wildcards > MAX_WILDCARDS:
-        return _("more than %(count)s unbounded repeats can match '/'; use [^/]* or [^/]+ instead of .*") % {
-            "count": MAX_WILDCARDS
-        }
-    return None
+    return _adjacent_problem(parsed) or _size_problem(repeats)
 
 
 def pattern_problem(pattern: str) -> str | None:
@@ -176,6 +253,8 @@ def _reference_problem(compiled: re.Pattern, ref: re.Match) -> str | None:
         if name in compiled.groupindex:
             return None
         return _("the target refers to the unknown group %(group)s") % {"group": name}
+    if number is not None and number.startswith("0"):
+        return _("\\0 is an octal escape, not a group; use \\g<0> for the whole match")
     index = int(name if name is not None else number)
     if index <= compiled.groups:
         return None
@@ -200,7 +279,8 @@ def template_problem(pattern: str, target: str) -> str | None:
 
     Group references (``\\1``, ``\\g<name>``) must exist in the pattern. In an
     external target they may only follow the host and a ``/``, so a visitor's
-    path can never choose the host.
+    path can never choose the host; an internal target must start with a fixed
+    segment (``/new/\\1``, not ``/\\1``).
     """
     try:
         compiled = re.compile(pattern)
@@ -211,6 +291,9 @@ def template_problem(pattern: str, target: str) -> str | None:
         problem = _reference_problem(compiled, ref)
         if problem:
             return problem
+    if refs and refs[0].start() == 1 and target.startswith("/"):
+        # "/\1" with a group that starts with "/" expands to "//host": refused per request
+        return _("a group may not follow the leading '/' directly; start the target with a fixed segment")
     return _host_problem(target, refs[0].start()) if refs else None
 
 
@@ -246,6 +329,8 @@ def expand_target(found: re.Match, target: str) -> str | None:
     if kind == TARGET_INTERNAL:
         from django.utils.http import url_has_allowed_host_and_scheme
 
+        if _DOT_SEGMENT.search(urlsplit(expanded).path):
+            return None  # /new/../../x would leave the path the rule author wrote
         return expanded if url_has_allowed_host_and_scheme(expanded, allowed_hosts=None) else None
     template = urlsplit(_GROUP_REF.sub("", target))
     result = urlsplit(expanded)

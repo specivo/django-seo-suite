@@ -18,7 +18,6 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from ..base import rule_specificity
 from . import normalise
 from .regex import compile_pattern, pattern_problem, template_problem
 
@@ -132,14 +131,18 @@ def _contexts(exact: list[_Rule], site: int | None) -> list[tuple[int | None, st
     return [(s, lang) for s in sites for lang in languages]
 
 
+def _rank(rule: _Rule, site_id: int | None, language: str) -> int:
+    return normalise.specificity(rule.site_id, rule.language, site_id, language)
+
+
 def _table(exact: list[_Rule], site_id: int | None, language: str) -> dict[str, _Rule]:
     """Source → the rule a request on ``site_id`` in ``language`` would hit."""
     table: dict[str, _Rule] = {}
     for rule in exact:
-        if rule.site_id not in (None, site_id) or rule.language not in ("", language):
+        if rule.site_id not in (None, site_id) or not normalise.language_applies(rule.language, language):
             continue
         best = table.get(rule.source)
-        if best is None or rule_specificity(rule, site_id, language) > rule_specificity(best, site_id, language):
+        if best is None or _rank(rule, site_id, language) > _rank(best, site_id, language):
             table[rule.source] = rule
     return table
 

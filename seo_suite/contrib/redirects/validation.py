@@ -21,6 +21,8 @@ from .regex import pattern_problem, template_kind, template_problem
 #: The longest chain the save-time walk follows before it reports a loop.
 MAX_HOPS = 10
 
+#: The ``language`` column's length.
+LANGUAGE_MAX_LENGTH = 10
 _LANGUAGE = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{1,8})*$")
 
 
@@ -60,7 +62,7 @@ def validate_rule(rule, *, raise_errors: bool = False) -> ValidationResult:
 
 def _check_language(rule, result: ValidationResult) -> None:
     rule.language = normalise.normalise_language(rule.language)
-    if rule.language and not _LANGUAGE.match(rule.language):
+    if rule.language and (len(rule.language) > LANGUAGE_MAX_LENGTH or not _LANGUAGE.match(rule.language)):
         result.error("language", _("Enter a language code such as en or pt-br, or leave it blank for all languages."))
 
 
@@ -87,6 +89,11 @@ def _check_source(rule, result: ValidationResult) -> bool:
         return False
     if rule.match_type == normalise.EXACT:
         rule.source = normalise.normalise_path(rule.source)
+        if len(rule.source) > normalise.MAX_LENGTH:  # encoding can lengthen it (é becomes %C3%A9)
+            result.error(
+                "source", _("The encoded source is longer than %(max)s characters.") % {"max": normalise.MAX_LENGTH}
+            )
+            return False
     return True
 
 

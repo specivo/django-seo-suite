@@ -12,6 +12,7 @@ if not _apps.is_installed("seo_suite.contrib.redirects"):
 from seo_suite.contrib.redirects import normalise  # noqa: E402
 from seo_suite.contrib.redirects.regex import (  # noqa: E402
     MAX_PATTERN_LENGTH,
+    MAX_REGEX_PATH,
     expand_target,
     pattern_problem,
     template_problem,
@@ -198,3 +199,58 @@ class TestExpandTarget:
     def test_control_character_from_template_escape_refused(self):
         found = re.compile(r"/old/(.*)").fullmatch("/old/x")
         assert expand_target(found, "/new/\\n\\1") is None
+
+
+# --- backtracking: shapes that passed an earlier, slash-only heuristic ----------
+
+BACKTRACKING = [
+    r"/blog/([^/]+)-([^/]+)-([^/]+)\.html",  # three wide repeats separated by a literal they match
+    r"/[^/]*[^/]*[^/]*!",
+    r"/[^/]*[^/]*[^/]*[^/]*!",
+    r"^/a/[^/]*[^/]*[^/]*[^/]*x$",
+    r"/\w*\w*\w*\w*!",
+    r"/a*a*a*a*a*!",
+    r"/(?:-a)*(?:-a)*(?:-a)*!",
+    r"/[^/]{0,999}[^/]{0,999}[^/]{0,999}!",  # large bounded ranges count as wide
+    r"/x[^/]*[^/]*y",  # two adjacent repeats over the same characters
+    r"/(\w+)\d*",  # adjacent repeats whose sets overlap
+    r"/a?a?a?a?a?a?a?a?a?a?a?aaaaaaaaaaa",  # too many optional parts
+]
+
+REALISTIC = [
+    r"/blog/(\d{4})/(\d{2})/([^/]+)",
+    r"/products/(?P<slug>[\w-]+)/?",
+    r"/(\d+)-(.*)",
+    r"/a/([^/]*)/(.*)",
+    r"/([^/]+)-([^/]+)\.html",
+    r"/(en|de|fr)/(.*)",
+    r"/(?:[a-z]+-)?(\d+)",
+]
+
+
+class TestBacktracking:
+    @pytest.mark.parametrize("pattern", BACKTRACKING)
+    def test_refused(self, pattern):
+        assert pattern_problem(pattern)
+
+    @pytest.mark.parametrize("pattern", REALISTIC)
+    def test_allowed_and_fast_at_the_path_cap(self, pattern):
+        assert pattern_problem(pattern) is None
+        compiled = re.compile(pattern)
+        for char in "-/a.1":
+            path = ("/" + char * MAX_REGEX_PATH)[:MAX_REGEX_PATH]
+            started = time.perf_counter()
+            compiled.fullmatch(path)
+            assert time.perf_counter() - started < 0.05
+
+    def test_path_cap_is_well_below_the_source_cap(self):
+        assert MAX_REGEX_PATH <= 512 < normalise.MAX_LENGTH
+
+
+class TestTemplateRefusals:
+    def test_octal_zero_reference(self):
+        assert template_problem(r"/a/(.*)", r"/n/\0")
+
+    def test_group_right_after_the_leading_slash(self):
+        assert template_problem(r"/a/(.*)", r"/\1")
+        assert template_problem(r"/a/(.*)", r"/new/\1") is None

@@ -1,39 +1,43 @@
 """The redirect lookup: ``match(path, site_id, language)``.
 
-``match`` is pure in the sense the other features rely on: it takes no request,
-writes nothing to the database, counts no hit and records no 404. It reads the
-rules, through the cache when ``CACHE_TTL`` is above 0.
+``match`` takes no request, writes nothing to the database and records no hit
+and no 404. It may read and fill the cache (``CACHE_TTL`` above 0) and the
+per-process list of regex rules, and it logs (at most once a minute per rule)
+when a regex rule produces an unsafe target.
 
 Cost of one call (see the F01 design):
 
-- exact rule, cache off: one indexed query on ``(match_key, site_scope)``;
-- exact rule, cache on: no query (the generation counter and the entry are two cache reads);
+- cache off: one indexed query on ``(match_key, site_scope)``;
+- cache on: no query once the exact result is cached (the generation counter
+  and the entry are two cache reads); a path with no rule is not cached, so it
+  costs the one query each time;
 - no exact rule and ``REDIRECTS_REGEX`` on: the enabled regex rules come from a
   per-process memo, refreshed when the generation changes or after
   :data:`REGEX_MEMO_SECONDS`, from the cache when caching is on, else with one query.
+
+A cache backend that fails is logged and the lookup falls back to the database.
 """
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import threading
 import time
 from dataclasses import dataclass
 
-from ...cache import _cache, _prefix, cache_enabled, redirects_generation
+from ...cache import redirect_lookup, safe_redirects_generation
 from ...conf import get_settings
-from ..base import rule_specificity
 from . import normalise
-from .regex import compile_pattern, expand_target
+from .regex import MAX_REGEX_PATH, compile_pattern, expand_target
 
 logger = logging.getLogger("seo_suite")
 
 #: Longest age of the in-process list of regex rules, in seconds.
 REGEX_MEMO_SECONDS = 30
-
-#: Cached for a lookup that found no exact rule, so "no rule" is cached too.
-MISS = "-"
+#: Regex rules tried for one request stop after this many seconds (checked between rules).
+REGEX_TIME_BUDGET = 0.05
+#: A warning about one rule is logged at most once per this many seconds.
+LOG_INTERVAL = 60.0
 
 _RULE_FIELDS = ("id", "source", "match_type", "site_id", "language", "target", "status", "keep_query")
 
@@ -52,14 +56,14 @@ class Rule:
     keep_query: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RedirectMatch:
     """What a matching rule answers.
 
     ``target`` is ``""`` for 410 and 451, an app-relative path for an internal
-    target (the caller adds the script prefix), or an absolute ``http(s)`` URL.
-    For a regex rule it is already expanded. ``keep_query`` asks the caller to
-    append the visitor's query string.
+    target, or an absolute ``http(s)`` URL. For a regex rule it is already
+    expanded. ``keep_query`` asks for the visitor's query string to be appended;
+    :meth:`location` builds the ``Location`` header value.
     """
 
     rule_id: int
@@ -73,6 +77,24 @@ class RedirectMatch:
     def is_redirect(self) -> bool:
         return self.status in (301, 302, 307, 308)
 
+    def location(self, query_string: str = "", script_prefix: str | None = None) -> str:
+        """The ``Location`` for this match: script prefix before an internal target, query string if kept.
+
+        ``script_prefix`` defaults to Django's current one (``get_script_prefix()``).
+        """
+        location = self.target
+        if self.is_internal:
+            if script_prefix is None:
+                from django.urls import get_script_prefix
+
+                script_prefix = get_script_prefix()
+            location = script_prefix.rstrip("/") + location
+        if self.keep_query and query_string:
+            location, hash_mark, fragment = location.partition("#")
+            location += ("&" if "?" in location else "?") + query_string
+            location += hash_mark + fragment
+        return location
+
 
 def _as_site_id(site_id) -> int | None:
     try:
@@ -84,26 +106,34 @@ def _as_site_id(site_id) -> int | None:
 def match(path: str, site_id: int | None, language: str | None = None) -> RedirectMatch | None:
     """The rule that answers ``path`` on site ``site_id`` in ``language``, or ``None``.
 
-    ``path`` is an app-relative path such as ``request.path_info``; it is
-    normalised first (trailing slash and percent-encoding do not matter, case
-    does). ``site_id`` ``None`` considers all-sites rules only; ``language``
-    ``None`` or ``""`` considers all-languages rules only. A more specific rule
-    (own site, then own language) wins over a general one, and exact rules
-    always win over regex rules, which are tried only with ``REDIRECTS_REGEX``.
+    ``path`` is a decoded app-relative path, as ``request.path_info`` is (decode
+    a percent-encoded URL path with ``urllib.parse.unquote`` first). Trailing
+    slashes and repeated slashes do not matter; case does. ``site_id`` ``None``
+    considers rules for all sites only; ``language`` ``None`` or ``""`` rules
+    for all languages only. A rule for ``en`` also answers ``en-us``.
+
+    The most specific rule wins (own site, then own language, then base
+    language). Exact rules always win over regex rules, which are tried only
+    with ``REDIRECTS_REGEX``.
     """
     try:
-        path = normalise.normalise_path(path)
-    except (TypeError, ValueError):
+        path = normalise.normalise_request_path(path)
+    except TypeError:
         return None
     if len(path) > normalise.MAX_LENGTH:
         return None
     site_id = _as_site_id(site_id)
     language = normalise.normalise_language(language)
-    rule = _exact_rule(path, site_id, language)
+    generation = safe_redirects_generation()
+    rule = redirect_lookup(
+        ("exact", site_id, language, path),
+        lambda: query_exact_rule(path, site_id, language),
+        generation=generation,
+    )
     if rule is not None:
         return _to_match(rule, rule.target)
     if get_settings().get("REDIRECTS_REGEX"):
-        return _regex_match(path, site_id, language)
+        return _regex_match(path, site_id, language, generation)
     return None
 
 
@@ -118,15 +148,17 @@ def _to_match(rule: Rule, target: str) -> RedirectMatch:
     )
 
 
+def rule_rank(rule, site_id: int | None, language: str) -> int:
+    return normalise.specificity(rule.site_id, rule.language, site_id, language)
+
+
 # --- exact rules ----------------------------------------------------------------
 
 
 def candidate_keys(path: str, language: str) -> list[str]:
-    """The match keys an exact lookup of the normalised ``path`` tries (own language, then all)."""
-    keys = [normalise.match_key(normalise.EXACT, language, path)]
-    if language:
-        keys.append(normalise.match_key(normalise.EXACT, "", path))
-    return keys
+    """The match keys an exact lookup of the normalised ``path`` tries: languages, then all."""
+    languages = [*normalise.language_candidates(language), ""]
+    return [normalise.match_key(normalise.EXACT, lang, path) for lang in languages]
 
 
 def candidate_scopes(site_id: int | None) -> list[int]:
@@ -148,26 +180,7 @@ def query_exact_rule(path: str, site_id: int | None, language: str, *, exclude_p
     rules = [Rule(*row) for row in qs.values_list(*_RULE_FIELDS) if row[1] == path]
     if not rules:
         return None
-    return max(rules, key=lambda rule: rule_specificity(rule, site_id, language))
-
-
-def _exact_cache_key(generation: int, path: str, site_id, language: str) -> str:
-    raw = "\x00".join((str(site_id), language, path))
-    digest = hashlib.sha256(raw.encode("utf-8", errors="surrogatepass")).hexdigest()[:32]
-    return f"{_prefix()}:redir:g{generation}:{digest}"
-
-
-def _exact_rule(path: str, site_id: int | None, language: str) -> Rule | None:
-    if not cache_enabled():
-        return query_exact_rule(path, site_id, language)
-    key = _exact_cache_key(redirects_generation(), path, site_id, language)
-    cache = _cache()
-    cached = cache.get(key)
-    if cached is not None:
-        return None if cached == MISS else cached
-    rule = query_exact_rule(path, site_id, language)
-    cache.set(key, MISS if rule is None else rule, get_settings()["CACHE_TTL"])
-    return rule
+    return max(rules, key=lambda rule: rule_rank(rule, site_id, language))
 
 
 # --- regex rules ----------------------------------------------------------------
@@ -175,7 +188,7 @@ def _exact_rule(path: str, site_id: int | None, language: str) -> Rule | None:
 
 @dataclass(frozen=True)
 class _RegexMemo:
-    generation: int
+    generation: int | None
     loaded_at: float
     rules: tuple
 
@@ -190,60 +203,89 @@ def reset_regex_memo() -> None:
     _memo = None
 
 
-def _load_regex_rules(generation: int) -> list[Rule]:
+def _query_regex_rules() -> list[Rule]:
     from .models import Redirect
 
-    key = f"{_prefix()}:redir:g{generation}:regex"
-    if cache_enabled():
-        cached = _cache().get(key)
-        if cached is not None:
-            return cached
     rows = Redirect.objects.filter(match_type=normalise.REGEX, enabled=True).order_by("id").values_list(*_RULE_FIELDS)
-    rules = [Rule(*row) for row in rows]
-    if cache_enabled():
-        _cache().set(key, rules, get_settings()["CACHE_TTL"])
-    return rules
+    return [Rule(*row) for row in rows]
 
 
-def regex_rules() -> tuple:
+def _fresh(memo: _RegexMemo | None, generation: int | None, now: float) -> bool:
+    if memo is None or now - memo.loaded_at >= REGEX_MEMO_SECONDS:
+        return False
+    # A failing cache gives no generation: keep the memo until it ages out.
+    return generation is None or memo.generation == generation
+
+
+def regex_rules(generation: int | None = None) -> tuple:
     """``(rule, compiled pattern)`` pairs of every enabled regex rule, memoised per process."""
     global _memo
-    generation = redirects_generation()
-    now = time.monotonic()
-    memo = _memo
-    if memo is not None and memo.generation == generation and now - memo.loaded_at < REGEX_MEMO_SECONDS:
-        return memo.rules
+    if generation is None:
+        generation = safe_redirects_generation()
+    if _fresh(_memo, generation, time.monotonic()):
+        return _memo.rules
     with _memo_lock:
+        now = time.monotonic()
+        if _fresh(_memo, generation, now):  # another thread reloaded it meanwhile
+            return _memo.rules
+        rules = redirect_lookup(("regex",), _query_regex_rules, generation=generation) or []
         compiled = []
-        for rule in _load_regex_rules(generation):
+        for rule in rules:
             pattern = compile_pattern(rule.source)
             if pattern is not None:
                 compiled.append((rule, pattern))
-        memo = _RegexMemo(generation, now, tuple(compiled))
-        _memo = memo
-    return memo.rules
+        _memo = _RegexMemo(generation, now, tuple(compiled))
+        return _memo.rules
 
 
 def _applies(rule: Rule, site_id: int | None, language: str) -> bool:
-    return rule.site_id in (None, site_id) and rule.language in ("", language)
+    return rule.site_id in (None, site_id) and normalise.language_applies(rule.language, language)
 
 
-def _regex_match(path: str, site_id: int | None, language: str) -> RedirectMatch | None:
-    candidates = [(rule, pattern) for rule, pattern in regex_rules() if _applies(rule, site_id, language)]
-    candidates.sort(key=lambda pair: (-rule_specificity(pair[0], site_id, language), pair[0].id))
+_last_logged: dict[tuple, float] = {}
+
+
+def _log_throttled(key: tuple, message: str, *args) -> None:
+    """Log a warning at most once per :data:`LOG_INTERVAL` per ``key`` (visitors choose the paths)."""
+    now = time.monotonic()
+    last = _last_logged.get(key)
+    if last is not None and now - last < LOG_INTERVAL:
+        return
+    if len(_last_logged) > 1000:
+        _last_logged.clear()
+    _last_logged[key] = now
+    logger.warning(message, *args)
+
+
+def _regex_match(path: str, site_id: int | None, language: str, generation=None) -> RedirectMatch | None:
+    if len(path) > MAX_REGEX_PATH:
+        return None
+    candidates = [(rule, pattern) for rule, pattern in regex_rules(generation) if _applies(rule, site_id, language)]
+    candidates.sort(key=lambda pair: (-rule_rank(pair[0], site_id, language), pair[0].id))
+    deadline = time.monotonic() + REGEX_TIME_BUDGET
     for rule, pattern in candidates:
-        found = pattern.fullmatch(path)
-        if found is None:
-            continue
-        if not rule.target:
-            return _to_match(rule, "")
-        target = expand_target(found, rule.target)
-        if target is None:
-            logger.warning(
-                "seo_suite: regex redirect %s produced an unsafe target for %r; answering 404", rule.id, path
+        if time.monotonic() > deadline:
+            _log_throttled(
+                ("budget",),
+                "seo_suite: regex redirect rules took over %.0f ms; skipped the rest",
+                REGEX_TIME_BUDGET * 1000,
             )
             return None
-        if normalise.target_path(target) == path:
-            return None  # the expansion points back at this path: a redirect would loop
-        return _to_match(rule, target)
+        found = pattern.fullmatch(path)
+        if found is not None:
+            return _regex_result(rule, found, path)
     return None
+
+
+def _regex_result(rule: Rule, found, path: str) -> RedirectMatch | None:
+    if not rule.target:
+        return _to_match(rule, "")
+    target = expand_target(found, rule.target)
+    if target is None:
+        _log_throttled(
+            ("unsafe", rule.id), "seo_suite: regex redirect %s produced an unsafe target; answering 404", rule.id
+        )
+        return None
+    if normalise.target_path(target) == path:
+        return None  # the expansion points back at this path: a redirect would loop
+    return _to_match(rule, target)

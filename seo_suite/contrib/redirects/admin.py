@@ -7,10 +7,15 @@ The add view takes ``?source=/path/`` (and any other field) as initial data.
 
 from __future__ import annotations
 
+import time
+
+from django.apps import apps
 from django.contrib import admin, messages
+from django.db import router
 from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
+from .changes import bulk_changes, invalidate_redirects
 from .models import Redirect
 from .validation import validate_rule
 
@@ -27,9 +32,28 @@ class SiteScopeFilter(admin.SimpleListFilter):
     title = _("site")
     parameter_name = "site_scope"
 
+    #: Seconds the choices are reused without django.contrib.sites (they come from a table scan then).
+    MEMO_SECONDS = 300
+    _memo: tuple[float, list] = (0.0, [])
+
     def lookups(self, request, model_admin):
-        scopes = Redirect.objects.order_by("site_scope").values_list("site_scope", flat=True).distinct()[:50]
-        return [(str(scope), gettext("All sites") if scope == 0 else str(scope)) for scope in scopes]
+        """All sites, then the sites of django.contrib.sites, or else the site ids the rules use."""
+        choices = [("0", gettext("All sites"))]
+        if apps.is_installed("django.contrib.sites"):
+            from django.contrib.sites.models import Site
+
+            sites = Site.objects.order_by("pk").values_list("pk", "domain")[:50]
+            return choices + [(str(pk), domain) for pk, domain in sites]
+        loaded_at, scopes = SiteScopeFilter._memo
+        if time.monotonic() - loaded_at > self.MEMO_SECONDS:
+            scopes = list(
+                Redirect.objects.exclude(site_scope=0)
+                .order_by("site_scope")
+                .values_list("site_scope", flat=True)
+                .distinct()[:50]
+            )
+            SiteScopeFilter._memo = (time.monotonic(), scopes)
+        return choices + [(str(scope), str(scope)) for scope in scopes]
 
     def queryset(self, request, queryset):
         value = self.value()
@@ -81,7 +105,8 @@ class RedirectAdmin(admin.ModelAdmin):
         return queryset.exclude(match_type=Redirect.REGEX)
 
     def delete_queryset(self, request, queryset):
-        super().delete_queryset(request, self._editable(request, queryset))
+        with bulk_changes(using=router.db_for_write(Redirect)):
+            super().delete_queryset(request, self._editable(request, queryset))
 
     # --- saving ---------------------------------------------------------------
 
@@ -94,11 +119,9 @@ class RedirectAdmin(admin.ModelAdmin):
     # --- actions --------------------------------------------------------------
 
     def _set_enabled(self, request, queryset, enabled: bool) -> int:
-        from seo_suite.cache import invalidate_redirects
-
         updated = self._editable(request, queryset).exclude(enabled=enabled).update(enabled=enabled)
         if updated:
-            invalidate_redirects()
+            invalidate_redirects(using=router.db_for_write(Redirect))
         return updated
 
     @admin.action(description=_("Enable selected redirects"), permissions=["change"])
@@ -117,9 +140,20 @@ class RedirectAdmin(admin.ModelAdmin):
 
     @admin.action(description=_("Point selected redirects straight at the end of their chain"), permissions=["change"])
     def flatten_chains(self, request, queryset):
-        from .flatten import flatten_redirects
+        from .flatten import MAX_IDS, flatten_redirects
 
-        ids = list(self._editable(request, queryset).values_list("pk", flat=True)[:1000])
+        ids = list(self._editable(request, queryset).order_by("pk").values_list("pk", flat=True)[: MAX_IDS + 1])
+        if len(ids) > MAX_IDS:
+            self.message_user(
+                request,
+                _(
+                    "Only the first %(count)d selected redirects were flattened; "
+                    "run manage.py seo_redirects flatten for the rest."
+                )
+                % {"count": MAX_IDS},
+                messages.WARNING,
+            )
+            ids = ids[:MAX_IDS]
         report = flatten_redirects(ids=ids, max_seconds=5)
         self.message_user(
             request,

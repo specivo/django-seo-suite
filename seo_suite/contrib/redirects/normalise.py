@@ -56,6 +56,22 @@ def normalise_path(path: str) -> str:
     return quote(decoded, safe=PATH_SAFE, errors="surrogateescape")
 
 
+def normalise_request_path(path: str) -> str:
+    """The form :func:`normalise_path` gives, for a path that is already decoded (``request.path_info``).
+
+    Django has decoded the path once; decoding it again would let ``/a%252Fb``
+    (a literal ``%2F``) match the rule for ``/a/b``. So this only collapses
+    slashes, strips the trailing one and encodes: a ``%`` in the decoded path
+    becomes ``%25``, as the browser sent it.
+    """
+    if not isinstance(path, str):
+        raise TypeError(f"path must be a str, not {type(path).__name__}")
+    path = _SLASHES.sub("/", "/" + path.lstrip("/"))
+    if len(path) > 1:
+        path = path.rstrip("/") or "/"
+    return quote(path, safe=PATH_SAFE, errors="surrogateescape")
+
+
 def make_key(*parts: str) -> str:
     """A 64-character SHA-256 hex digest of ``parts`` joined by NUL, prefixed by the key version."""
     raw = "\x00".join((KEY_VERSION, *parts))
@@ -79,6 +95,38 @@ def site_scope(site_id: int | None) -> int:
 def normalise_language(language: str | None) -> str:
     """Language codes are compared lower-case with ``-`` (``en_US`` is ``en-us``); ``None`` and ``""`` mean all."""
     return (language or "").strip().lower().replace("_", "-")
+
+
+def language_candidates(language: str | None) -> list[str]:
+    """The rule languages that apply to a request language, most specific first, without ``""``.
+
+    ``en-us`` → ``["en-us", "en"]``: a rule for ``en`` also answers ``en-us``,
+    ``en-gb`` and every other ``en-*`` request.
+    """
+    language = normalise_language(language)
+    if not language:
+        return []
+    base = language.split("-", 1)[0]
+    return [language] if base == language else [language, base]
+
+
+def language_applies(rule_language: str, language: str | None) -> bool:
+    """Whether a rule for ``rule_language`` (``""`` = all) answers a request in ``language``."""
+    return not rule_language or rule_language in language_candidates(language)
+
+
+def specificity(rule_site_id, rule_language: str, site_id, language: str | None) -> int:
+    """How specific an applicable rule is for a request: the site outweighs the language.
+
+    4 for the request's own site, then 2 for its exact language or 1 for the
+    base language (``en`` for an ``en-us`` request); rules for all sites and
+    all languages score 0. The most specific applicable rule wins.
+    """
+    score = 4 if rule_site_id is not None and rule_site_id == site_id else 0
+    candidates = language_candidates(language)
+    if rule_language and rule_language in candidates:
+        score += 2 if candidates.index(rule_language) == 0 else 1
+    return score
 
 
 def has_control_characters(value: str) -> bool:

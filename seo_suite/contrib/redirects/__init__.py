@@ -3,8 +3,11 @@
 Public names (governed by SemVer), importable from this package:
 
 - :func:`match` and :class:`RedirectMatch`: the pure lookup ``match(path, site_id, language=None)``.
-  It takes no request and has no side effect on the database (no hit count, no log).
+  It takes no request and writes nothing to the database (no hit count, no 404 log);
+  it may read and fill the cache.
 - :func:`normalise_path`: the path normalisation every redirect feature shares.
+- :func:`bulk_changes` and :func:`invalidate_redirects`: expire cached lookups after
+  changing rules in bulk (``QuerySet.update``, ``bulk_create``) or once for many saves.
 
 ``match`` and ``RedirectMatch`` load lazily (PEP 562), because the lookup imports
 the model and models can only be imported once the app registry is ready. The
@@ -14,9 +17,10 @@ model is ``seo_suite.contrib.redirects.models.Redirect`` and the middleware
 
 from __future__ import annotations
 
+from .changes import bulk_changes, invalidate_redirects
 from .normalise import normalise_path
 
-__all__ = ["RedirectMatch", "match", "normalise_path"]
+__all__ = ["RedirectMatch", "bulk_changes", "invalidate_redirects", "match", "normalise_path"]
 
 _LAZY = {"match", "RedirectMatch"}
 
