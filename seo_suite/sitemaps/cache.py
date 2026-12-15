@@ -81,11 +81,15 @@ def page_key(section: str, page, scope: tuple, gens: str | None) -> str | None:
     return f"{_prefix()}:sitemap:{section}:{page}:{gens}:{digest}"
 
 
-def bounds_key(section: str, site_id, domain: str, gens: str | None) -> str | None:
-    """Key of a section's page boundaries (written by the index, read by the pages)."""
+def bounds_key(section: str, site_id, domain: str, gens: str | None, variant: str = "") -> str | None:
+    """Key of a section's page boundaries (written by the index, read by the pages).
+
+    ``variant`` is ``"hidden"`` for hidden sitemaps, so their keys never equal a public one.
+    """
     if gens is None:
         return None
-    return f"{_prefix()}:sitemap-bounds:{section}:{gens}:{_digest(site_id, domain, translation.get_language())}"
+    digest = _digest(site_id, domain, translation.get_language(), variant)
+    return f"{_prefix()}:sitemap-bounds:{section}:{gens}:{digest}"
 
 
 def get(key: str | None):
@@ -150,7 +154,7 @@ def _section_models() -> list[type]:
     from .discovery import get_sitemaps
 
     models: list[type] = []
-    for name, sitemap in get_sitemaps().items():
+    for name, sitemap in get_sitemaps(include_hidden=True).items():
         for model in _models_of(name, sitemap):
             if isinstance(model, str):
                 model = apps.get_model(model)

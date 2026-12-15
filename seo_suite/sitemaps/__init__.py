@@ -14,6 +14,9 @@ Public names (SemVer):
 * The templates ``seo_suite/sitemap.xml`` (context ``urlset``, ``namespaces``) and
   ``seo_suite/sitemap_index.xml`` (``sitemaps`` with ``location``, ``last_mod``). URL dicts
   may gain keys in later releases (image, video and news entries).
+* Hidden sitemaps (``SEO_SUITE["SITEMAP_HIDDEN"]``): :func:`hidden_sitemaps`,
+  :class:`HiddenSitemaps`, :class:`HiddenTarget`, :func:`generate_secret_path`
+  (``seo_suite.sitemaps.hidden``); ``get_sitemaps(include_hidden=True)``.
 * ``manage.py seo_sitemap build``: the same pages written as static files. The command
   and its exit codes are public; ``seo_suite.sitemaps.build`` itself is internal.
 
@@ -23,5 +26,18 @@ Importing this package needs neither ``django.contrib.sitemaps`` nor
 
 from .base import AUTO, SeoSitemap
 from .discovery import SitemapSection, get_sitemap_classes, get_sitemaps, sitemap_sections
+from .hidden import HiddenSitemaps, HiddenTarget, generate_secret_path, hidden_sitemaps
 
-__all__ = ["AUTO", "SeoSitemap", "SitemapSection", "get_sitemap_classes", "get_sitemaps", "sitemap_sections"]
+__all__ = [
+    "AUTO",
+    "SeoSitemap",
+    "SitemapSection",
+    "get_sitemap_classes",
+    "get_sitemaps",
+    "sitemap_sections",
+    # hidden sitemaps
+    "HiddenSitemaps",
+    "HiddenTarget",
+    "generate_secret_path",
+    "hidden_sitemaps",
+]

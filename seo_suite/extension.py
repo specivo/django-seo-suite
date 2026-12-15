@@ -89,6 +89,10 @@ from .verification import verification_tags  # noqa: E402
 # isort: split
 from .sitemaps import SitemapSection, get_sitemap_classes, get_sitemaps, sitemap_sections  # noqa: E402
 
+# --- hidden sitemaps ---
+# isort: split
+from .sitemaps import HiddenSitemaps, hidden_sitemaps  # noqa: E402
+
 if TYPE_CHECKING:  # static view of the lazy names below
     from .admin_actions import PurgeActionsMixin
     from .contrib.base import AbstractSeoColumns
@@ -175,6 +179,9 @@ __all__ = [
     "get_sitemap_classes",
     "get_sitemaps",
     "sitemap_sections",
+    # hidden sitemaps
+    "HiddenSitemaps",
+    "hidden_sitemaps",
 ]
 
 

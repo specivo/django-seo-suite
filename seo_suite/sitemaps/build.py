@@ -15,6 +15,12 @@ files twice. Files of pages a section no longer has are removed. Nothing is
 written outside the output directory: file names are built from validated
 section names and page numbers only.
 
+Hidden sections (``SITEMAP_HIDDEN``) are never in the public build: its index
+leaves them out and their page files left in the output directory (from a
+time the section was public) are removed. ``hidden=True`` builds only the
+hidden sections, into a directory of their own that the site serves under the
+secret folder; there, page files of sections that are public again are removed.
+
 Internal: the public surface is the ``seo_sitemap build`` command and its exit codes.
 """
 
@@ -33,7 +39,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..conf import get_settings
-from .discovery import get_sitemaps
+from .discovery import get_sitemaps, sitemap_sections
+from .hidden import hidden_sitemaps
 from .render import IndexEntry, render_index, render_section_page, section_pages
 
 _PAGE_FILE = re.compile(r"^sitemap-(?P<section>[a-z0-9_-]+)-(?P<number>[0-9]+)\.xml(\.gz)?$")
@@ -42,6 +49,8 @@ _SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 logger = logging.getLogger("seo_suite")
 
 INDEX_FILENAME = "sitemap.xml"
+#: Records which kind of build (``public`` or ``hidden``) owns an output directory.
+KIND_FILENAME = ".seo_suite_sitemaps"
 
 
 class BuildError(ValueError):
@@ -71,6 +80,8 @@ class BuildOptions:
     #: Stop after the page that runs out of time; the rest is ``BuildResult.pending``.
     max_seconds: float | None = None
     dry_run: bool = False
+    #: Build the hidden sections (into a directory served under the secret folder).
+    hidden: bool = False
 
 
 @dataclass
@@ -104,7 +115,8 @@ def parse_base_url(base_url: str) -> tuple[str, str, str]:
     """``(protocol, domain, base)``: the URL the files are served under, ending with ``/``."""
     parts = urlsplit(base_url or "")
     if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
-        raise BuildError(f"--base-url must be an http(s) URL with a host and no query, not {base_url!r}")
+        # The value is not repeated: with --hidden it is the secret URL.
+        raise BuildError("--base-url must be an http(s) URL with a host and no query")
     path = parts.path if parts.path.endswith("/") else parts.path + "/"
     return parts.scheme, parts.netloc, f"{parts.scheme}://{parts.netloc}{path}"
 
@@ -116,19 +128,51 @@ class SitemapBuilder:
         options = options or BuildOptions()
         self.output = Path(output)
         self.protocol, self.domain, self.base = parse_base_url(base_url)
+        self.kind = "hidden" if options.hidden else "public"
         self.compress = options.compress
         self.max_seconds = options.max_seconds
         self.dry_run = options.dry_run
-        configured = get_sitemaps()
-        #: Every configured section, in order: the index lists them all, built in this run or not.
+        self.config = hidden_sitemaps()
+        if options.hidden:
+            self._check_hidden_setup()
+        configured, self.other_kind = self._configured(options.hidden)
+        #: Every configured section of this kind, in order: the index lists them all, built in this run or not.
         self.section_names = list(configured)
-        self.sitemaps = self._select(configured, options.sections)
+        self.sitemaps = self._select(configured, options.sections, options.hidden, self._may_be_empty())
         self.site = self._site()
 
+    def _check_hidden_setup(self) -> None:
+        """``--hidden`` needs a usable setting and a base URL under the secret folder (never echoed)."""
+        config = self.config
+        if not config.configured or config.problems or config.missing_env:
+            raise BuildError("SEO_SUITE['SITEMAP_HIDDEN'] is not usable; see 'manage.py check'")
+        if config.prefix and f"/{config.prefix}/" not in urlsplit(self.base).path:
+            raise BuildError("--base-url must be the URL of the secret folder (SITEMAP_HIDDEN['secret_path'])")
+
+    def _may_be_empty(self) -> bool:
+        """A public build with every section hidden still runs: it removes their old public files."""
+        return (
+            self.kind == "public" and self.config.configured and any(section.hidden for section in sitemap_sections())
+        )
+
+    def _configured(self, hidden: bool) -> tuple[dict, set[str]]:
+        """The sections of this build's kind, and the names of the other kind (their files are removed).
+
+        The other kind comes from every configured name, so a section whose class fails to load
+        still has its files removed from the wrong directory.
+        """
+        every = get_sitemaps(include_hidden=True)
+        mine = {name: sitemap for name, sitemap in every.items() if self.config.is_hidden(name) == hidden}
+        other = {section.name for section in sitemap_sections() if self.config.is_hidden(section.name) != hidden}
+        return mine, other
+
     @staticmethod
-    def _select(sitemaps: dict, sections) -> dict:
+    def _select(sitemaps: dict, sections, hidden: bool = False, may_be_empty: bool = False) -> dict:
+        if not sitemaps and may_be_empty and not sections:
+            return {}
         if not sitemaps:
-            raise BuildError("SEO_SUITE['SITEMAPS'] lists no usable section")
+            kind = "hidden" if hidden else "public"
+            raise BuildError(f"SEO_SUITE['SITEMAPS'] lists no usable {kind} section")
         if not sections:
             return sitemaps
         unknown = sorted(set(sections) - set(sitemaps))
@@ -152,8 +196,10 @@ class SitemapBuilder:
     def run(self) -> BuildResult:
         result = BuildResult(dry_run=self.dry_run)
         started = time.monotonic()
+        self._check_kind()
         if not self.dry_run:
             self.output.mkdir(parents=True, exist_ok=True)
+            (self.output / KIND_FILENAME).write_text(self.kind + "\n", encoding="ascii")
         pages = self._plan(result)
         for page in sorted(pages, key=self._age):
             if result.written and self._out_of_time(started):
@@ -163,6 +209,26 @@ class SitemapBuilder:
         self._remove_stale(pages, result)
         self._write_index(pages, result)
         return result
+
+    def _check_kind(self) -> None:
+        """Refuse a directory that holds the other kind of build.
+
+        A hidden build into the public directory would publish the secret in its
+        ``sitemap.xml`` (and remove the public pages); a public build into the hidden
+        directory would remove the hidden pages. A directory with an index but no
+        marker comes from a public build of an earlier release.
+        """
+        try:
+            kind = (self.output / KIND_FILENAME).read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            kind = "public" if (self.output / INDEX_FILENAME).exists() else self.kind
+        except (OSError, ValueError):
+            kind = "unknown"
+        if kind != self.kind:
+            raise BuildError(
+                f"the output directory holds a {kind} sitemap build; write the {self.kind} build to a directory "
+                "of its own"
+            )
 
     def _out_of_time(self, started: float) -> bool:
         return self.max_seconds is not None and time.monotonic() - started >= self.max_seconds
@@ -215,15 +281,23 @@ class SitemapBuilder:
         return sorted(found)
 
     def _remove_stale(self, pages: list[_Page], result: BuildResult) -> None:
-        """Delete page files of the built sections beyond their current page count."""
+        """Delete page files of the built sections beyond their current page count, and every
+        page file of a section of the other kind (a hidden section's files must not stay public)."""
         keep = {page.filename for page in pages}
         built = {page.section for page in pages}
         for section, _number, name in self._existing_files():
             path = self.output / name
-            if section in built and name not in keep:
+            if (section in built and name not in keep) or section in self.other_kind:
                 if not self.dry_run:
                     path.unlink(missing_ok=True)
                 result.removed.append(path.name)
+
+    def _remove_public_index(self, result: BuildResult) -> None:
+        """``SITEMAP_HIDDEN["public_index"]`` is False: no public index, as the view answers 404."""
+        if (self.output / INDEX_FILENAME).exists():
+            if not self.dry_run:
+                (self.output / INDEX_FILENAME).unlink(missing_ok=True)
+            result.removed.append(INDEX_FILENAME)
 
     def _write_index(self, pages: list[_Page], result: BuildResult) -> None:
         """The index of every configured section.
@@ -232,6 +306,9 @@ class SitemapBuilder:
         (not selected with ``--section``, or failed while planning) keep the files
         already on disk, with the ``lastmod`` the previous index gave them.
         """
+        if self.kind == "public" and not self.config.public_index:
+            self._remove_public_index(result)
+            return
         planned: dict[str, list[_Page]] = {}
         for page in pages:
             if self.dry_run or (self.output / page.filename).exists():
