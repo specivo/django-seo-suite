@@ -38,7 +38,7 @@ from .facts import (
     robots_txt_blocked,
     seo_path_rows,
 )
-from .inspection import CHUNK_SIZE, Redactor, Scope, Target, same_path, sections, walk
+from .inspection import CHUNK_SIZE, Redactor, Scope, Target, same_path, section_items, sections, walk
 
 logger = logging.getLogger("seo_suite")
 
@@ -160,10 +160,17 @@ def _location(sitemap, item, lang) -> str | None:
 
 
 def _in_items(sitemap, item) -> bool:
-    """Whether ``item`` (from ``find_item``) is one of ``items()``: one query for a queryset."""
-    items = sitemap.items()
-    if isinstance(items, QuerySet) and getattr(item, "pk", None) is not None:
-        return items.filter(pk=item.pk).exists()
+    """Whether ``item`` (from ``find_item``) is one the section lists from: one query for a queryset.
+
+    A news section's items are those in its window (``_seo_items()``); a
+    sliced queryset (at most a page) is read.
+    """
+    items = section_items(sitemap)
+    pk = getattr(item, "pk", None)
+    if isinstance(items, QuerySet) and pk is not None:
+        if items.query.is_sliced:
+            return any(candidate.pk == pk for candidate in items)
+        return items.filter(pk=pk).exists()
     return any(candidate == item for candidate in items) if isinstance(items, (list, tuple)) else True
 
 
@@ -192,7 +199,9 @@ def _find_with_hook(sitemap, report: SectionReport, target: Target, langs) -> tu
         if item is None:
             continue
         if not _in_items(sitemap, item):
-            report.notes.append("find_item() returned an item that items() does not contain: it is not listed")
+            report.notes.append(
+                "find_item() returned an item the section does not list from (items(), or a news section's window)"
+            )
             return True, None, None
         matched, found_lang = _matching_language(sitemap, item, target, langs)
         if not matched:
@@ -225,7 +234,7 @@ def _scan(sitemap, report: SectionReport, target: Target, langs, bounds) -> tupl
     larger than what ``limit`` leaves, so no item past the limit is read.
     """
     budget = _ScanBudget(report, *bounds)
-    for chunk in walk(sitemap.items(), budget.size):
+    for chunk in walk(section_items(sitemap), budget.size):
         if budget.spent():
             report.complete = False
             return None, None

@@ -364,6 +364,13 @@ def walk(items, chunk_size: int | Callable[[], int] = CHUNK_SIZE) -> Iterator[li
     return _streamed_chunks(iterator, size)
 
 
+def section_items(sitemap):
+    """What a section lists from: ``_seo_items()`` for a ``SeoSitemap`` (a news section's window), else ``items()``."""
+    from .base import SeoSitemap
+
+    return sitemap._seo_items() if isinstance(sitemap, SeoSitemap) else sitemap.items()
+
+
 @dataclass
 class Sections:
     """The sections to read: usable instances, the hidden ones left out and the broken ones."""

@@ -15,7 +15,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from seo_suite.sitemaps import SeoSitemap
+from seo_suite.sitemaps import NewsSitemap, SeoSitemap
 from seo_suite.sitemaps import explain as explain_module
 from seo_suite.sitemaps.coverage import coverage, first_segment
 from seo_suite.sitemaps.explain import ExplainReport, explain
@@ -168,6 +168,21 @@ class Plain(Sitemap):
         return item
 
 
+class News(NewsSitemap):
+    publication_name = "The Example Times"
+    publication_date_field = "published_at"
+
+    def items(self):
+        from tests.testapp.models import NewsArticle
+
+        return NewsArticle.objects.all()
+
+    def find_item(self, path):
+        from tests.testapp.models import NewsArticle
+
+        return NewsArticle.objects.filter(slug=path.strip("/").rsplit("/", 1)[-1]).first()
+
+
 def own(name, cls_name):
     return {name: f"tests.test_sitemap_explain.{cls_name}"}
 
@@ -217,7 +232,7 @@ class TestFind:
         with conf(SITEMAPS=own("articles", "FindArticle")):
             report = explain_path("/articles/zz/")
         found = section(report)
-        assert not found.found and "items() does not contain" in found.notes[0]
+        assert not found.found and "does not list from" in found.notes[0]
 
     def test_find_item_that_raises_falls_back_to_the_scan(self, articles, caplog):
         with conf(SITEMAPS=own("articles", "BrokenFind")):
@@ -523,6 +538,22 @@ class TestVerdicts:
         assert not verdict(plain, "videos")
         assert verdict(opted, "videos")[0].message == "videos: 1 entry emitted."
         assert verdict(other, "videos")[0].outcome == "info"
+
+    def test_news_section_lists_only_its_window(self):
+        from tests.testapp.models import NewsArticle
+
+        now = timezone.now()
+        NewsArticle.objects.create(title="Fresh", slug="fresh", published_at=now - datetime.timedelta(hours=1))
+        NewsArticle.objects.create(title="Old", slug="old", published_at=now - datetime.timedelta(days=5))
+        with conf(SITEMAPS=own("news", "News")):
+            fresh = explain_path("/news/fresh/")
+            old = explain_path("/news/old/")
+            with read_only():
+                counted = coverage(parse_target("/"))
+        assert section(fresh, "news").listed
+        assert verdict(fresh, "news", "news")[0].message == "news: 1 entry emitted."
+        assert not section(old, "news").found and "does not list from" in section(old, "news").notes[0]
+        assert counted.sections[0].items == 1
 
     @needs_seopath
     def test_seopath_rows_without_an_item(self):

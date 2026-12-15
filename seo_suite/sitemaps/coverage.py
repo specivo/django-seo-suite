@@ -27,7 +27,7 @@ from ..guard import indexing_blocked
 from ..robots import is_noindex
 from .base import SeoSitemap
 from .facts import is_future, location_path, robots_txt_blocked, robots_txt_groups
-from .inspection import CHUNK_SIZE, ReadOnlyViolation, Redactor, Scope, Target, same_path, sections, walk
+from .inspection import CHUNK_SIZE, ReadOnlyViolation, Redactor, Scope, Target, same_path, section_items, sections, walk
 
 logger = logging.getLogger("seo_suite")
 
@@ -234,7 +234,7 @@ def _plain_section(sitemap, section: SectionCoverage, budget: _Budget, on_url) -
 
 def _seo_section(sitemap, counter: _Counter, budget: _Budget, on_url) -> str | None:
     section = counter.section
-    for chunk in walk(sitemap.items(), budget.size):
+    for chunk in walk(section_items(sitemap), budget.size):
         stopped = budget.spent()
         if stopped:
             return stopped
