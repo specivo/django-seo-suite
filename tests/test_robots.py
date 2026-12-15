@@ -481,3 +481,157 @@ class TestVersionLock:
         monkeypatch.setattr(RobotsTxt, "_lock_scope", classmethod(spy))
         row.activate()
         assert calls == [6]
+
+
+VERSION_MIGRATION = ("seo_suite", "0002_unique_robots_versions")
+
+
+class TestUniqueVersions:
+    """The database refuses a version number that is already taken in its scope."""
+
+    def test_duplicate_site_version_is_refused(self):
+        from django.db import IntegrityError, transaction
+
+        RobotsTxt.objects.create(content="a", site_id=3)
+        with pytest.raises(IntegrityError), transaction.atomic():
+            RobotsTxt(content="b", site_id=3, version=1).save(_keep_version=True)
+
+    def test_duplicate_all_sites_version_is_refused(self):
+        from django.db import IntegrityError, transaction
+
+        RobotsTxt.objects.create(content="a")
+        with pytest.raises(IntegrityError), transaction.atomic():
+            RobotsTxt(content="b", version=1).save(_keep_version=True)
+
+    def test_same_number_in_other_scopes_is_allowed(self):
+        RobotsTxt.objects.create(content="global")
+        RobotsTxt(content="site 1", site_id=1, version=1).save(_keep_version=True)
+        RobotsTxt(content="site 2", site_id=2, version=1).save(_keep_version=True)
+        assert RobotsTxt.objects.filter(version=1).count() == 3
+
+
+class TestVersionRetry:
+    @staticmethod
+    def _stale_next_version(monkeypatch, stale, times):
+        """Make the first ``times`` reads of the maximum return ``stale``, as a concurrent add would."""
+        calls = []
+        original = RobotsTxt._next_version.__func__
+
+        def fake(cls, site_id, using=None):
+            calls.append(site_id)
+            if len(calls) <= times:
+                return stale
+            return original(cls, site_id, using)
+
+        monkeypatch.setattr(RobotsTxt, "_next_version", classmethod(fake))
+        return calls
+
+    @pytest.mark.parametrize("site_id", [None, 7])
+    def test_collision_retries_with_the_next_number(self, monkeypatch, site_id):
+        RobotsTxt.objects.create(content="first", site_id=site_id)
+        calls = self._stale_next_version(monkeypatch, stale=1, times=1)
+
+        row = RobotsTxt.objects.create(content="second", site_id=site_id)
+
+        assert row.version == 2
+        assert len(calls) == 2
+        assert sorted(RobotsTxt.objects.filter(site_id=site_id).values_list("version", flat=True)) == [1, 2]
+
+    def test_retry_does_not_reuse_a_number_it_saw_taken(self, monkeypatch):
+        RobotsTxt.objects.create(content="1")
+        RobotsTxt.objects.create(content="2")
+        # A stale maximum on every read: the retry still moves past the taken number.
+        self._stale_next_version(monkeypatch, stale=1, times=99)
+        assert RobotsTxt.objects.create(content="3").version == 3
+
+    def test_gives_up_after_the_attempt_limit(self, monkeypatch):
+        from django.db import IntegrityError
+
+        monkeypatch.setattr(RobotsTxt, "VERSION_ATTEMPTS", 2)
+        RobotsTxt.objects.create(content="1")
+        RobotsTxt.objects.create(content="2")
+        calls = self._stale_next_version(monkeypatch, stale=1, times=99)
+        with pytest.raises(IntegrityError):
+            RobotsTxt.objects.create(content="3")
+        assert len(calls) == 2
+        assert RobotsTxt.objects.count() == 2
+
+    def test_other_integrity_errors_are_not_retried(self):
+        """A second active row is refused once, not retried under new numbers."""
+        from django.db import IntegrityError
+
+        RobotsTxt.objects.create(content="live").activate()
+        with pytest.raises(IntegrityError):
+            RobotsTxt.objects.create(content="also live", is_active=True)
+        assert RobotsTxt.objects.count() == 1
+
+    def test_collision_keeps_the_surrounding_transaction_usable(self, monkeypatch):
+        from django.db import transaction
+
+        RobotsTxt.objects.create(content="first", site_id=9)
+        self._stale_next_version(monkeypatch, stale=1, times=1)
+        with transaction.atomic():
+            row = RobotsTxt.objects.create(content="second", site_id=9)
+            row.activate()
+        row.refresh_from_db()
+        assert row.version == 2 and row.is_active
+
+
+class TestVersionMigrationCheck:
+    @staticmethod
+    def _check():
+        import importlib
+
+        module = importlib.import_module("seo_suite.migrations.0002_unique_robots_versions")
+        return module.check_duplicate_versions
+
+    @staticmethod
+    def _migrate(target):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        executor = MigrationExecutor(connection)
+        executor.migrate([target])
+
+    def test_clean_data_passes(self):
+        from types import SimpleNamespace
+
+        from django.apps import apps
+        from django.db import connection
+
+        RobotsTxt.objects.create(content="g1")
+        RobotsTxt.objects.create(content="g2")
+        RobotsTxt.objects.create(content="s1", site_id=1)
+        assert self._check()(apps, SimpleNamespace(connection=connection)) is None
+
+    @pytest.mark.django_db(transaction=True)
+    def test_duplicates_stop_the_migration_with_a_list(self):
+        self._migrate(("seo_suite", "0001_initial"))
+        try:
+            dup_a = RobotsTxt(content="a", version=1)
+            dup_a.save(_keep_version=True)
+            dup_b = RobotsTxt(content="b", version=1)
+            dup_b.save(_keep_version=True)
+            RobotsTxt(content="s", site_id=4, version=2).save(_keep_version=True)
+            RobotsTxt(content="s", site_id=4, version=2).save(_keep_version=True)
+            RobotsTxt(content="single", site_id=4, version=3).save(_keep_version=True)
+
+            with pytest.raises(RuntimeError) as excinfo:
+                self._migrate(VERSION_MIGRATION)
+
+            message = str(excinfo.value)
+            assert f"all sites version=1: rows with id {dup_a.pk}, {dup_b.pk}" in message
+            assert "site_id=4 version=2" in message
+            assert "version=3" not in message
+            assert "run migrate again" in message
+            assert RobotsTxt.objects.count() == 5  # nothing deleted or renumbered
+        finally:
+            RobotsTxt.objects.all().delete()
+            self._migrate(VERSION_MIGRATION)
+
+        # The constraints are back once the data is clean.
+        from django.db import IntegrityError
+
+        RobotsTxt.objects.create(content="a")
+        with pytest.raises(IntegrityError):
+            RobotsTxt(content="b", version=1).save(_keep_version=True)

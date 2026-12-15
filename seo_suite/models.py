@@ -8,7 +8,7 @@ deliberately standalone — it does not go through the SEO metadata resolver.
 
 from __future__ import annotations
 
-from django.db import connections, models, router, transaction
+from django.db import IntegrityError, models, router, transaction
 from django.utils import timezone
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
@@ -26,7 +26,14 @@ class RobotsTxt(models.Model):
     a per-scope value for the active one). This works on every Django-supported
     backend, because unique constraints allow multiple NULLs but only one of each
     non-NULL value.
+
+    Version numbers are unique per scope, also enforced by the database: one
+    constraint on ``(site_id, version)`` for site rows and a conditional one on
+    ``version`` for the all-sites scope (NULLs never collide in the first).
     """
+
+    # How many numbers save() tries when a concurrent add took the one it read.
+    VERSION_ATTEMPTS = 5
 
     version = models.PositiveIntegerField(
         default=1, editable=False, help_text=_("Per-site version number, assigned automatically.")
@@ -60,7 +67,17 @@ class RobotsTxt(models.Model):
             models.UniqueConstraint(
                 fields=["active_marker"],
                 name="seo_suite_robots_single_active_per_scope",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["site_id", "version"],
+                name="seo_suite_robots_unique_site_version",
+            ),
+            # site_id NULL (all sites) is never equal to itself in the constraint above.
+            models.UniqueConstraint(
+                fields=["version"],
+                condition=models.Q(site_id__isnull=True),
+                name="seo_suite_robots_unique_global_version",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -73,14 +90,7 @@ class RobotsTxt(models.Model):
         }
 
     def save(self, *args, **kwargs):
-        if self._state.adding and not kwargs.pop("_keep_version", False):
-            using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
-            if connections[using].in_atomic_block:
-                # Serialise concurrent adds for one scope, so two of them cannot
-                # read the same maximum. Outside a transaction a lock would be
-                # released at once (and select_for_update refuses to run).
-                self._lock_scope(self.site_id, using)
-            self.version = self._next_version(self.site_id, using)
+        keep_version = kwargs.pop("_keep_version", False)
         # Keep the uniqueness marker in lock-step with is_active/site_id. A second
         # active row for the same scope now raises IntegrityError instead of
         # silently creating a duplicate, even when activate() is bypassed.
@@ -92,7 +102,36 @@ class RobotsTxt(models.Model):
             and "active_marker" not in update_fields
         ):
             kwargs["update_fields"] = list(update_fields) + ["active_marker"]
-        super().save(*args, **kwargs)
+        if self._state.adding and not keep_version:
+            self._insert_with_next_version(*args, **kwargs)
+        else:
+            super().save(*args, **kwargs)
+
+    def _insert_with_next_version(self, *args, **kwargs) -> None:
+        """Insert with the scope's next version number, retrying on a collision.
+
+        The scope's rows are locked before the maximum is read, but with no rows
+        there is nothing to lock, so two concurrent first versions can read the
+        same number. The unique constraint refuses the second insert; it is then
+        retried, in a fresh savepoint, with the next free number.
+        """
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        floor = 0
+        for attempt in range(1, self.VERSION_ATTEMPTS + 1):
+            try:
+                with transaction.atomic(using=using):
+                    self._lock_scope(self.site_id, using)
+                    self.version = max(self._next_version(self.site_id, using), floor + 1)
+                    super().save(*args, **kwargs)
+                return
+            except IntegrityError:
+                # Anything but a taken version number (e.g. a second active row) is not ours to retry.
+                if attempt == self.VERSION_ATTEMPTS or not self._version_taken(using):
+                    raise
+                floor = self.version
+
+    def _version_taken(self, using) -> bool:
+        return type(self).objects.using(using).filter(site_id=self.site_id, version=self.version).exists()
 
     def _active_marker_value(self) -> str | None:
         if not self.is_active:

@@ -95,13 +95,23 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `RobotsTxt.render(request)` is unchanged.
 - Publishing `robots.txt` versions is safe under concurrency. Adding a version
   in the admin saves and publishes in one transaction; `RobotsTxt.activate()`
-  and new versions created inside a transaction lock the scope's rows first,
-  so two concurrent adds no longer get the same version number. An activation
+  and new versions lock the scope's rows first, so two concurrent adds no
+  longer read the same highest version number (see below for a scope's first
+  version). An activation
   that loses a race shows an admin error ("Another version was published at
   the same time. Reload and try again.") instead of a server error; a version
   added in that case is kept, unpublished, in the history.
 - `RobotsTxt.save(update_fields=["site_id"])` on an active row now updates its
   `active_marker` too.
+- `robots.txt` version numbers are unique per scope, enforced by the database:
+  constraint `seo_suite_robots_unique_site_version` on `(site_id, version)` and
+  the conditional `seo_suite_robots_unique_global_version` on `version` for
+  all-sites rows (`site_id` empty). The row lock could not cover the first
+  version of a scope, so two concurrent first versions could both become
+  version 1. Now an add whose number was taken meanwhile is retried with the
+  next number (up to `RobotsTxt.VERSION_ATTEMPTS`, 5, each in a savepoint), and
+  every add runs in a transaction that locks the scope, also outside an
+  enclosing transaction.
 - The admin index of a contrib app (`/admin/seo_suite_seopath/`,
   `/admin/seo_suite_seoobject/`) no longer answers 404 for a user who has
   permissions on that app's models but none on core models.
@@ -198,6 +208,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lists them (path and language, or content type, object id and language).
   Delete the surplus rows in the admin and run `migrate` again; nothing is
   deleted automatically.
+- Core gains migration `seo_suite.0002_unique_robots_versions`, which adds the
+  `robots.txt` version constraints. If a scope already holds the same version
+  number twice, it stops before changing anything and lists the scope, the
+  number and the row ids. Give the surplus rows free numbers (for example
+  `RobotsTxt.objects.filter(pk=...).update(version=...)` in `manage.py shell`)
+  or delete surplus inactive versions, then run `migrate` again.
 
 ## [0.3.0] - 2026-06-12
 
