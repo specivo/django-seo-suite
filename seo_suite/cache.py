@@ -28,6 +28,7 @@ per-request signal mutation of the returned metadata never corrupts the cache.
 from __future__ import annotations
 
 import hashlib
+import logging
 import threading
 import time
 
@@ -36,6 +37,8 @@ from django.db import transaction
 
 from .conf import get_settings
 from .providers import Context
+
+logger = logging.getLogger("seo_suite")
 
 
 def cache_enabled() -> bool:
@@ -99,8 +102,7 @@ def _model_label(obj) -> str | None:
 
 def is_allowlisted(label: str) -> bool:
     """``True`` when ``app_label.model_name`` is in ``SEO_SUITE['OBJECT_MODELS']`` (case-insensitive)."""
-    allow = get_settings()["OBJECT_MODELS"] or []
-    return label in {item.lower() for item in allow}
+    return label in _allowlist()
 
 
 def _is_invalidatable(obj) -> bool:
@@ -249,22 +251,128 @@ def invalidate_instance(instance, using=None) -> None:
     invalidate(label, pk, using=using)
 
 
+#: Models whose ``post_save``/``post_delete`` go to :func:`_on_model_change`.
+#: A plain set on purpose: the dispatcher keeps only ``id(sender)``, so holding the
+#: class keeps its id from being reused by a new class while the receiver is connected.
+_connected_models: set[type] = set()
+_SAVE_UID = "seo_suite_invalidate_post_save"
+_DELETE_UID = "seo_suite_invalidate_post_delete"
+
+
 def connect_invalidation() -> None:
     """Wire model save/delete + the public invalidate signal to invalidation.
 
-    Idempotent (dispatch_uid guards), so calling it from every ``ready()`` is fine.
+    The save and delete receivers are connected per model, only for models that
+    can carry SEO metadata (:func:`_wants_receivers`). A receiver without a
+    sender would listen for every model, and Django then refuses to delete any
+    queryset with one statement (``Collector.can_fast_delete``).
+
+    Models created later are connected on ``class_prepared``; a change of
+    ``SEO_SUITE`` (``override_settings``) reconciles the allowlisted models.
+    Idempotent (dispatch_uid guards), so calling it again is fine.
     """
-    from django.db.models.signals import post_delete, post_save
+    from django.core.signals import setting_changed
+    from django.db.models.signals import class_prepared
 
     from .signals import seo_cache_invalidate
 
-    post_save.connect(_on_model_change, dispatch_uid="seo_suite_invalidate_post_save")
-    post_delete.connect(_on_model_change, dispatch_uid="seo_suite_invalidate_post_delete")
     seo_cache_invalidate.connect(_on_invalidate_signal, dispatch_uid="seo_suite_invalidate_signal")
+    class_prepared.connect(_on_class_prepared, dispatch_uid="seo_suite_invalidate_class_prepared")
+    setting_changed.connect(_on_setting_changed, dispatch_uid="seo_suite_invalidate_setting_changed")
+    _sync_model_receivers()
+
+
+def _allowlist() -> set[str]:
+    """Lower-cased ``OBJECT_MODELS`` labels.
+
+    A bad value never raises (check E004 reports it): a plain string is one
+    entry, a non-iterable value is ignored, entries that are not strings are skipped.
+    """
+    allow = get_settings()["OBJECT_MODELS"] or []
+    if isinstance(allow, str):
+        allow = [allow]
+    try:
+        return {item.lower() for item in allow if isinstance(item, str)}
+    except TypeError:
+        return set()
+
+
+def _wants_receivers(model, allow: set[str]) -> bool:
+    """``True`` for a ``SeoModelMixin`` subclass (proxies included) or an allowlisted model."""
+    from .providers.model_mixin import SeoModelMixin
+
+    return issubclass(model, SeoModelMixin) or model._meta.label_lower in allow
+
+
+def _connect_model(model) -> None:
+    from django.db.models.signals import post_delete, post_save
+
+    # The dispatcher keys a receiver by (dispatch_uid, id(sender)), so one uid serves every model.
+    post_save.connect(_on_model_change, sender=model, dispatch_uid=_SAVE_UID)
+    post_delete.connect(_on_model_change, sender=model, dispatch_uid=_DELETE_UID)
+    _connected_models.add(model)
+
+
+def _disconnect_model(model) -> None:
+    from django.db.models.signals import post_delete, post_save
+
+    post_save.disconnect(sender=model, dispatch_uid=_SAVE_UID)
+    post_delete.disconnect(sender=model, dispatch_uid=_DELETE_UID)
+    _connected_models.discard(model)
+
+
+def _sync_model_receivers() -> None:
+    """Connect the receivers for every installed model that wants them; drop them from the rest.
+
+    Called by :func:`connect_invalidation` and whenever ``SEO_SUITE`` changes.
+    Models outside the app registry (connected on ``class_prepared``) keep their
+    receivers while they still want them.
+    """
+    from django.apps import apps
+
+    if not apps.models_ready:
+        return  # ready() calls this again once every model is loaded
+    allow = _allowlist()
+    for model in apps.get_models():
+        if _wants_receivers(model, allow):
+            _connect_model(model)
+    for model in list(_connected_models):
+        if not _wants_receivers(model, allow):
+            _disconnect_model(model)
+
+
+def _is_migration_state_model(model) -> bool:
+    """Historical models rendered by migrations: holding them would keep each migration state alive.
+
+    A data migration that saves through them does not invalidate; the cache keys
+    carry the same labels, so send ``seo_cache_invalidate`` there if needed.
+    """
+    from django.db.migrations.state import StateApps
+
+    return isinstance(model._meta.apps, StateApps)
+
+
+def _on_class_prepared(sender, **kwargs):
+    try:
+        if not _is_migration_state_model(sender) and _wants_receivers(sender, _allowlist()):
+            _connect_model(sender)
+    except Exception:  # a bad setting must not break model loading
+        logger.exception("seo_suite: could not connect cache invalidation for %r", sender)
+
+
+def _on_setting_changed(*, setting=None, **kwargs):
+    if setting != "SEO_SUITE":
+        return
+    get_settings().reload()  # do not depend on conf's receiver running first
+    try:
+        _sync_model_receivers()
+    except Exception:  # a bad setting must not break override_settings
+        logger.exception("seo_suite: could not reconnect cache invalidation receivers")
 
 
 def _on_model_change(sender, instance, **kwargs):
-    # Connected globally; cheap gate keeps non-SEO saves fast.
+    # Connected only for SEO models; the gate covers an allowlist entry removed
+    # while a receiver was still connected.
     if _is_invalidatable(instance):
         invalidate_instance(instance, using=kwargs.get("using"))
 
