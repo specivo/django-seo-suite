@@ -28,9 +28,12 @@
 #   SEO_SUITE_TEST_MARIADB_PORT     host port of the MariaDB container (default 33307)
 #   SEO_SUITE_TEST_MYSQL_IMAGE      default mysql:8.4
 #   SEO_SUITE_TEST_MARIADB_IMAGE    default mariadb:10.11
+#   SEO_SUITE_TEST_DB_MEMORY        memory limit of each container, tmpfs data included
+#                                   (default 1g; 2g for the large performance data sets)
 #
 # Containers are named djseo-test-mysql and djseo-test-mariadb, listen on
-# 127.0.0.1 only, keep their data in tmpfs and are removed when the target
+# 127.0.0.1 only, keep their data in tmpfs, run without a binary log (it would
+# fill the tmpfs during large purges) and are removed when the target
 # finishes or the script is interrupted. One container runs at a time.
 # The script is not meant for two parallel runs: the container names and
 # ports are fixed (wrap it in the memory lock, which serialises runs).
@@ -43,6 +46,7 @@ MYSQL_PORT=${SEO_SUITE_TEST_MYSQL_PORT:-33306}
 MARIADB_PORT=${SEO_SUITE_TEST_MARIADB_PORT:-33307}
 MYSQL_IMAGE=${SEO_SUITE_TEST_MYSQL_IMAGE:-mysql:8.4}
 MARIADB_IMAGE=${SEO_SUITE_TEST_MARIADB_IMAGE:-mariadb:10.11}
+DB_MEMORY=${SEO_SUITE_TEST_DB_MEMORY:-1g}
 DB_PASSWORD=seo_suite
 DB_NAME=seo_suite
 ALL_TARGETS="sqlitefile sqlitewal postgres mysql mariadb"
@@ -102,7 +106,7 @@ start_container() {
     docker rm -f "$1" >/dev/null 2>&1
     docker run -d --rm --name "$1" -p "127.0.0.1:$3:3306" \
         -e "$4_ROOT_PASSWORD=$DB_PASSWORD" -e "$4_DATABASE=$DB_NAME" \
-        --tmpfs /var/lib/mysql:rw --memory 1g "$2" >/dev/null || return 1
+        --tmpfs /var/lib/mysql:rw --memory "$DB_MEMORY" "$2" --skip-log-bin >/dev/null || return 1
     echo "--- waiting for $1 ($2) on 127.0.0.1:$3"
     tries=0
     until docker exec "$1" "$5" ping -h 127.0.0.1 -uroot "-p$DB_PASSWORD" --silent >/dev/null 2>&1; do

@@ -78,8 +78,10 @@ class TestKeys:
         assert len(keys) == 3
 
     def test_site_scope(self):
-        assert normalise.site_scope(None) == 0
-        assert normalise.site_scope(7) == 7
+        from seo_suite.site_scope import site_scope
+
+        assert site_scope(None) == 0
+        assert site_scope(7) == 7
 
     def test_language_normalised(self):
         assert normalise.normalise_language(" en_US ") == "en-us"

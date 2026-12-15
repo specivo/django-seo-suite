@@ -32,6 +32,10 @@ ID                        Level    Condition
 ``seo_suite.E033``        Error    the AI crawler data file shipped with the package cannot be loaded
 ``seo_suite.I030``        Info     the AI crawler data file was reviewed more than a year ago
 ``seo_suite.E034``        Error    a ``VERIFICATION`` entry is malformed (provider key, value, ``other`` name, shape)
+``seo_suite.E010``        Error    ``PURGE_BATCH_SIZE`` / ``PURGE_SLEEP`` / ``PURGE_ADMIN_MAX_SECONDS`` out of range
+``seo_suite.E011``        Error    a purge target's retention, row cap or age field is not usable
+``seo_suite.W010``        Warning  a purge target has neither a retention period nor a row cap
+``seo_suite.W011``        Warning  a purge target's age field has no index of its own
 ``seo_suite.E040``        Error    a ``SITEMAPS`` entry is not importable, not a ``Sitemap`` subclass, or badly named
 ``seo_suite.E041``        Error    ``SITEMAP_EXCLUDE`` is not a list of strings
 ``seo_suite.E042``        Error    ``SITEMAP_CACHE_TTL`` is not a number of 0 or more
@@ -674,69 +678,12 @@ def check_verification(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
     ]
 
 
-# --- sitemaps ---
+# --- purging tables that grow (E010, E011, W010, W011): seo_suite/maintenance_checks.py ---
+from .maintenance_checks import check_purge_settings, check_purge_targets  # noqa: E402
 
-
-def check_sitemaps(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
-    """E040: every ``SITEMAPS`` entry must be a well-named ``Sitemap`` subclass (bad ones are skipped at runtime)."""
-    from .sitemaps.discovery import sitemap_sections
-
-    raw = _raw("SITEMAPS")
-    if raw in (None, {}):
-        return []
-    if not isinstance(raw, dict):
-        return [
-            checks.Error(
-                f"SEO_SUITE['SITEMAPS'] must be a dict of section name to Sitemap class, not {type(raw).__name__}.",
-                hint='For example {"pages": "myproject.sitemaps.PageSitemap"}.',
-                id="seo_suite.E040",
-            )
-        ]
-    return [
-        checks.Error(
-            f"SEO_SUITE['SITEMAPS'][{section.name!r}] is not usable ({section.error}).",
-            hint="Use a name of lower-case letters, digits, '-' and '_', and the dotted path of a "
-            "django.contrib.sitemaps.Sitemap subclass.",
-            id="seo_suite.E040",
-        )
-        for section in sitemap_sections()
-        if section.error is not None
-    ]
-
-
-def _bad_sitemap_settings() -> list[tuple[str, str]]:
-    problems = []
-    exclude = _raw("SITEMAP_EXCLUDE")
-    if exclude is not None and not (
-        isinstance(exclude, (list, tuple)) and all(isinstance(entry, str) for entry in exclude)
-    ):
-        problems.append(("seo_suite.E041", f"SEO_SUITE['SITEMAP_EXCLUDE'] = {exclude!r} must be a list of paths"))
-    ttl = _raw("SITEMAP_CACHE_TTL")
-    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl < 0:
-        problems.append(("seo_suite.E042", f"SEO_SUITE['SITEMAP_CACHE_TTL'] = {ttl!r} must be seconds, 0 or more"))
-    return problems
-
-
-def check_sitemap_settings(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
-    """E041 / E042 / W040: ``SITEMAP_EXCLUDE`` and ``SITEMAP_CACHE_TTL`` types; exclusion entries that cannot match."""
-    messages: list[checks.CheckMessage] = [
-        checks.Error(problem + ".", hint="A wrong value is ignored at runtime.", id=check_id)
-        for check_id, problem in _bad_sitemap_settings()
-    ]
-    exclude = _raw("SITEMAP_EXCLUDE")
-    if isinstance(exclude, (list, tuple)):
-        for entry in exclude:
-            if isinstance(entry, str) and not entry.startswith("/"):
-                messages.append(
-                    checks.Warning(
-                        f"SEO_SUITE['SITEMAP_EXCLUDE'] entry {entry!r} does not start with '/'.",
-                        hint="Entries are matched against get_absolute_url(), which starts with '/'; "
-                        'write "/search/" or "/tag/*".',
-                        id="seo_suite.W040",
-                    )
-                )
-    return messages
-
+# --- sitemaps (E040, E041, E042, W040): seo_suite/sitemaps/checks.py ---
+# isort: split
+from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E402
 
 ALL_CHECKS = (
     check_resolver_class,
@@ -759,6 +706,9 @@ ALL_CHECKS = (
     check_ai_crawler_data,
     # site-verification meta tags
     check_verification,
+    # purging tables that grow
+    check_purge_settings,
+    check_purge_targets,
     # sitemaps
     check_sitemaps,
     check_sitemap_settings,
