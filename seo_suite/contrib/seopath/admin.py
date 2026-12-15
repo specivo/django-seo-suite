@@ -4,13 +4,14 @@ from django.utils.translation import gettext_lazy as _
 from seo_suite.admin_guard import IndexingGuardNoticeMixin
 from seo_suite.forms import RobotsDirectivesField
 
+from ..pinning import PinnedAdminMixin, PinnedListFilter
 from .models import SeoPath
 
 
 @admin.register(SeoPath)
-class SeoPathAdmin(IndexingGuardNoticeMixin, admin.ModelAdmin):
+class SeoPathAdmin(PinnedAdminMixin, IndexingGuardNoticeMixin, admin.ModelAdmin):
     list_display = ("path", "site_id", "language", "title", "robots")
-    list_filter = ("site_id", "language", "robots")
+    list_filter = ("site_id", "language", "robots", PinnedListFilter)
     search_fields = ("path", "title", "description")
     fieldsets = (
         (None, {"fields": ("path", "site_id", "language")}),
