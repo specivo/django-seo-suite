@@ -54,6 +54,7 @@ class TestBuild:
         _articles(5)
         assert _run("--output", tmp_path, "--base-url", "https://example.com/static/maps") == 0
         assert sorted(p.name for p in tmp_path.iterdir()) == [
+            ".seo_suite_sitemaps",  # which kind of build owns the directory
             "sitemap-articles-1.xml",
             "sitemap-articles-2.xml",
             "sitemap-articles-3.xml",
@@ -84,6 +85,7 @@ class TestBuild:
         Article.objects.filter(slug__in=["a3", "a4"]).delete()
         assert _run("--output", tmp_path, "--base-url", "https://example.com/") == 0
         assert sorted(p.name for p in tmp_path.iterdir()) == [
+            ".seo_suite_sitemaps",  # which kind of build owns the directory
             "sitemap-articles-1.xml",
             "sitemap-articles-2.xml",
             "sitemap.xml",

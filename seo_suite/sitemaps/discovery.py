@@ -15,6 +15,11 @@ Each key is a section name (``^[a-z0-9_-]+$``, used in the URL
 ``seo_suite.sitemaps.urls``, the ``seo_sitemap`` command and other tools of the
 package read the sections through :func:`get_sitemaps`. A bad entry is logged
 and skipped at runtime; check ``seo_suite.E040`` reports it.
+
+Sections hidden by ``SEO_SUITE["SITEMAP_HIDDEN"]`` (``seo_suite.sitemaps.hidden``)
+carry ``hidden=True`` in :func:`sitemap_sections` and are left out of
+:func:`get_sitemaps` / :func:`get_sitemap_classes` unless ``include_hidden=True``,
+so tools that list sitemaps do not print them by accident.
 """
 
 from __future__ import annotations
@@ -40,9 +45,9 @@ _logged: set[tuple[str, str]] = set()
 class SitemapSection:
     """One entry of ``SEO_SUITE["SITEMAPS"]``: its class, or why it cannot be used.
 
-    ``hidden`` is reserved for sitemaps served at an unadvertised URL and left
-    out of the public index; it is always ``False`` in this release. New fields
-    are added with defaults, so code reading the record keeps working.
+    ``hidden``: the section is served only at its path under
+    ``SITEMAP_HIDDEN`` and left out of the public index. New fields are added
+    with defaults, so code reading the record keeps working.
     """
 
     name: str
@@ -71,19 +76,28 @@ def _load_section(name, value) -> type[Sitemap]:
 
 def sitemap_sections() -> list[SitemapSection]:
     """Every entry of the setting, in order, with its class or the reason it is unusable."""
+    from .hidden import hidden_sitemaps
+
+    config = hidden_sitemaps()
     sections = []
     for name, value in _raw_sections():
+        hidden = config.is_hidden(str(name))
         try:
-            sections.append(SitemapSection(str(name), _load_section(name, value)))
+            sections.append(SitemapSection(str(name), _load_section(name, value), hidden=hidden))
         except Exception as exc:  # noqa: BLE001 - one bad entry must not hide the others (E040 reports it)
-            sections.append(SitemapSection(str(name), None, f"{type(exc).__name__}: {exc}"))
+            sections.append(SitemapSection(str(name), None, f"{type(exc).__name__}: {exc}", hidden=hidden))
     return sections
 
 
-def get_sitemap_classes() -> dict[str, type[Sitemap]]:
-    """Section name -> ``Sitemap`` class, in the order of the setting. Bad entries are skipped and logged once."""
+def get_sitemap_classes(*, include_hidden: bool = False) -> dict[str, type[Sitemap]]:
+    """Section name -> ``Sitemap`` class, in the order of the setting. Bad entries are skipped and logged once.
+
+    Hidden sections only with ``include_hidden=True``.
+    """
     classes: dict[str, type[Sitemap]] = {}
     for section in sitemap_sections():
+        if section.hidden and not include_hidden:
+            continue
         if section.sitemap_class is not None:
             classes[section.name] = section.sitemap_class
             continue
@@ -96,14 +110,15 @@ def get_sitemap_classes() -> dict[str, type[Sitemap]]:
     return classes
 
 
-def get_sitemaps() -> dict[str, Sitemap]:
+def get_sitemaps(*, include_hidden: bool = False) -> dict[str, Sitemap]:
     """Section name -> a new instance of its ``Sitemap`` class, in the order of the setting.
 
     A new instance per call, so callers may keep state on it. A class that
-    cannot be instantiated is logged and skipped.
+    cannot be instantiated is logged and skipped. Hidden sections only with
+    ``include_hidden=True``.
     """
     sitemaps: dict[str, Sitemap] = {}
-    for name, cls in get_sitemap_classes().items():
+    for name, cls in get_sitemap_classes(include_hidden=include_hidden).items():
         try:
             sitemaps[name] = cls()
         except Exception:  # noqa: BLE001 - a sitemap that cannot be built must not break the others

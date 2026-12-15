@@ -78,6 +78,8 @@ DEFAULTS: dict[str, Any] = {
     "SITEMAPS": {},  # {"section": "app.sitemaps.SectionSitemap"}; served by seo_suite.sitemaps.urls
     "SITEMAP_EXCLUDE": [],  # path prefixes ("/search/") and globs ("/tag/*") left out of every SeoSitemap
     "SITEMAP_CACHE_TTL": 0,  # seconds a rendered sitemap page is cached; 0 = render on every request
+    # --- hidden sitemaps (see seo_suite/sitemaps/hidden.py) ---
+    "SITEMAP_HIDDEN": {},  # {"secret_path": "<secret>", "sections": [...], ...}; {} = every section is public
 }
 
 # Settings expressed as dotted import strings, resolved lazily to objects.
