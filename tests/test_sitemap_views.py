@@ -136,6 +136,16 @@ class TestPrefixedInclude:
         assert all(loc.startswith(f"http://{HOST}/h1dd3n/") for loc in locs)
         assert _locs(_xml(client.get("/h1dd3n/sitemap-articles.xml"))) == [f"http://{HOST}/articles/a0/"]
 
+    def test_cached_indexes_stay_apart(self, client, cached):
+        # Regression: the index cache key must hold the index's own path, or the
+        # first cached index (and its prefix) would be served at the other URL.
+        _articles(1)
+        for _round in range(2):
+            plain = _locs(_xml(client.get("/sitemap.xml")))
+            prefixed = _locs(_xml(client.get("/h1dd3n/sitemap.xml")))
+            assert plain and not any("/h1dd3n/" in loc for loc in plain)
+            assert prefixed and all(loc.startswith(f"http://{HOST}/h1dd3n/") for loc in prefixed)
+
     def test_default_include_keeps_its_links(self, client, sections):
         _articles(1)
         assert _locs(_xml(client.get("/sitemap.xml")))[0] == f"http://{HOST}/sitemap-articles.xml"

@@ -56,15 +56,16 @@ def index(request):
     site = get_current_site(request)
     site_id = get_current_site_id(request)
     gens = cache.generations() if cache.cache_ttl() else None
-    key = cache.page_key(INDEX_SECTION, 1, (site_id, request.scheme, site.domain), gens)
+    key = cache.page_key(INDEX_SECTION, 1, (site_id, request.scheme, site.domain, request.path), gens)
 
     match = getattr(request, "resolver_match", None)
     namespace = match.namespace if match is not None and match.namespace else None
 
     def page_location(name, sitemap, number):
         protocol = sitemap.get_protocol(request.scheme)
-        # The include that served this index (its instance namespace), so an index
-        # included under another prefix links to the pages under that prefix.
+        # Links follow the include that served this index (its instance namespace), so an
+        # index included under another prefix links to the pages under that prefix. The
+        # cache key holds request.path for the same reason: one cached index per prefix.
         path = reverse("seo_suite_sitemaps:section", kwargs={"section": name}, current_app=namespace)
         location = f"{protocol}://{site.domain}{path}"
         return location if number == 1 else f"{location}?p={number}"
