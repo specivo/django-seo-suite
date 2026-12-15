@@ -5,6 +5,7 @@ from django.apps import apps as _apps
 
 from seo_suite.providers import Context
 from seo_suite.resolver import Resolver
+from tests.db_features import SUPPORTS_CONDITIONAL_UNIQUE, needs_conditional_unique
 
 if not _apps.is_installed("seo_suite.contrib.seopath"):
     pytest.skip("seopath contrib app not installed", allow_module_level=True)
@@ -132,10 +133,12 @@ def _drop_all_sites_constraint():
     """Drop the partial unique index inside the test transaction (rolled back afterwards).
 
     Lets a test create the duplicate all-sites rows an installation upgraded
-    from 0.3.0 may hold.
+    from 0.3.0 may hold. MySQL and MariaDB never created the index.
     """
     from django.db import connection
 
+    if not SUPPORTS_CONDITIONAL_UNIQUE:
+        return
     with connection.cursor() as cursor:
         cursor.execute(f"DROP INDEX {connection.ops.quote_name('seopath_unique_path_lang_all_sites')}")
 
@@ -148,6 +151,7 @@ class TestAllSitesUniqueness:
         with pytest.raises(ValidationError):
             SeoPath(path="/a/", language="en").full_clean()
 
+    @needs_conditional_unique
     def test_duplicate_all_sites_rule_fails_in_the_database(self, SeoPath):
         from django.db import IntegrityError, transaction
 

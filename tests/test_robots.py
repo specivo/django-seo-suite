@@ -4,6 +4,7 @@ import pytest
 from django.test import Client, override_settings
 
 from seo_suite.models import RobotsTxt
+from tests.db_features import SUPPORTS_CONDITIONAL_UNIQUE, needs_conditional_unique
 
 pytestmark = pytest.mark.django_db
 
@@ -496,6 +497,7 @@ class TestUniqueVersions:
         with pytest.raises(IntegrityError), transaction.atomic():
             RobotsTxt(content="b", site_id=3, version=1).save(_keep_version=True)
 
+    @needs_conditional_unique
     def test_duplicate_all_sites_version_is_refused(self):
         from django.db import IntegrityError, transaction
 
@@ -526,7 +528,7 @@ class TestVersionRetry:
         monkeypatch.setattr(RobotsTxt, "_next_version", classmethod(fake))
         return calls
 
-    @pytest.mark.parametrize("site_id", [None, 7])
+    @pytest.mark.parametrize("site_id", [pytest.param(None, marks=needs_conditional_unique), 7])
     def test_collision_retries_with_the_next_number(self, monkeypatch, site_id):
         RobotsTxt.objects.create(content="first", site_id=site_id)
         calls = self._stale_next_version(monkeypatch, stale=1, times=1)
@@ -537,22 +539,26 @@ class TestVersionRetry:
         assert len(calls) == 2
         assert sorted(RobotsTxt.objects.filter(site_id=site_id).values_list("version", flat=True)) == [1, 2]
 
-    def test_retry_does_not_reuse_a_number_it_saw_taken(self, monkeypatch):
-        RobotsTxt.objects.create(content="1")
-        RobotsTxt.objects.create(content="2")
+    # All-sites rows (site_id None) rely on a conditional unique constraint,
+    # which MySQL and MariaDB do not enforce; a site's scope holds everywhere.
+    @pytest.mark.parametrize("site_id", [pytest.param(None, marks=needs_conditional_unique), 7])
+    def test_retry_does_not_reuse_a_number_it_saw_taken(self, monkeypatch, site_id):
+        RobotsTxt.objects.create(content="1", site_id=site_id)
+        RobotsTxt.objects.create(content="2", site_id=site_id)
         # A stale maximum on every read: the retry still moves past the taken number.
         self._stale_next_version(monkeypatch, stale=1, times=99)
-        assert RobotsTxt.objects.create(content="3").version == 3
+        assert RobotsTxt.objects.create(content="3", site_id=site_id).version == 3
 
-    def test_gives_up_after_the_attempt_limit(self, monkeypatch):
+    @pytest.mark.parametrize("site_id", [pytest.param(None, marks=needs_conditional_unique), 7])
+    def test_gives_up_after_the_attempt_limit(self, monkeypatch, site_id):
         from django.db import IntegrityError
 
         monkeypatch.setattr(RobotsTxt, "VERSION_ATTEMPTS", 2)
-        RobotsTxt.objects.create(content="1")
-        RobotsTxt.objects.create(content="2")
+        RobotsTxt.objects.create(content="1", site_id=site_id)
+        RobotsTxt.objects.create(content="2", site_id=site_id)
         calls = self._stale_next_version(monkeypatch, stale=1, times=99)
         with pytest.raises(IntegrityError):
-            RobotsTxt.objects.create(content="3")
+            RobotsTxt.objects.create(content="3", site_id=site_id)
         assert len(calls) == 2
         assert RobotsTxt.objects.count() == 2
 
@@ -632,6 +638,10 @@ class TestVersionMigrationCheck:
         # The constraints are back once the data is clean.
         from django.db import IntegrityError
 
-        RobotsTxt.objects.create(content="a")
+        RobotsTxt.objects.create(content="s", site_id=4)
         with pytest.raises(IntegrityError):
-            RobotsTxt(content="b", version=1).save(_keep_version=True)
+            RobotsTxt(content="t", site_id=4, version=1).save(_keep_version=True)
+        if SUPPORTS_CONDITIONAL_UNIQUE:
+            RobotsTxt.objects.create(content="a")
+            with pytest.raises(IntegrityError):
+                RobotsTxt(content="b", version=1).save(_keep_version=True)
