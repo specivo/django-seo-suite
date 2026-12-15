@@ -68,6 +68,10 @@ class SeoViewMixin:
         return self.seo_canonical
 
     def _build_seo_schema(self, context) -> list[dict]:
+        from .model_mixin import _skip_schema
+
+        if _skip_schema(context):
+            return []
         profiles = list(self.seo_schema_profiles or [])
         if not profiles:
             return []

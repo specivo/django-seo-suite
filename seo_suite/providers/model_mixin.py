@@ -53,6 +53,13 @@ def _resolve_source(obj: Any, source: str) -> Any:
     return value
 
 
+def _skip_schema(context) -> bool:
+    """True when the caller asked not to build JSON-LD (``extra['skip_schema']``)."""
+    if context is None:
+        return False
+    return bool((getattr(context, "extra", None) or {}).get("skip_schema"))
+
+
 class SeoModelMixin:
     """Mix into a model to expose SEO metadata derived from its own fields."""
 
@@ -98,6 +105,8 @@ class SeoModelMixin:
         return None
 
     def _build_seo_schema(self, context) -> list[dict]:
+        if _skip_schema(context):
+            return []
         profiles = list(self.SEO_SCHEMA_PROFILES or [])
         if not profiles:
             return []
