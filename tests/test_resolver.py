@@ -51,7 +51,7 @@ class TestDefaults:
         # settings_test sets DEFAULTS title_suffix " | Example", robots index,follow
         result = resolver.resolve(Context(path="/"))
         assert result.title_suffix == " | Example"
-        assert result.robots == "index,follow"
+        assert result.robots == "index, follow"
 
     def test_site_defaults_override_global(self, resolver):
         with override_settings(
@@ -189,7 +189,7 @@ class TestDefensiveBehavior:
                 raise ValueError("nope")
 
         result = resolver.resolve(Context(path="/", object=_BadObj()))
-        assert result.robots == "index,follow"  # defaults still applied
+        assert result.robots == "index, follow"  # defaults still applied
 
 
 class TestSwappableResolver:

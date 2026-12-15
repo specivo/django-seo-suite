@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     # --- default (lowest precedence) metadata seed ---
     "DEFAULTS": {
         "title_suffix": "",
-        "robots": "index,follow",
+        "robots": "index,follow",  # a string, a dict or a RobotsDirectives; written out normalised
         "og": {"type": "website"},
         "twitter": {},
     },

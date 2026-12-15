@@ -22,6 +22,8 @@ ID                        Level    Condition
 ``seo_suite.W030``        Warning  ``INDEXING_GUARD`` is ``True`` (only under ``check --deploy``)
 ``seo_suite.W031``        Warning  ``INDEXING_GUARD_HOSTS`` is set while the guard is off
 ``seo_suite.W032``        Warning  the guard is on but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
+``seo_suite.E031``        Error    a ``robots`` value in ``DEFAULTS`` / ``SITE_DEFAULTS`` is not a valid robots value
+``seo_suite.W033``        Warning  a settings ``robots`` value has directives with no effect in Google, or unknown ones
 ========================  =======  ===========================================================
 """
 
@@ -417,6 +419,65 @@ def check_indexing_guard_deploy(app_configs=None, **kwargs) -> list[checks.Check
     ]
 
 
+# --- structured robots directives (E031, W033) -------------------------------------
+
+
+def _settings_robots_values() -> list[tuple[str, Any]]:
+    """``(label, value)`` for every ``robots`` key in ``DEFAULTS`` and ``SITE_DEFAULTS``."""
+    found: list[tuple[str, Any]] = []
+    defaults = _raw("DEFAULTS")
+    if isinstance(defaults, dict) and "robots" in defaults:
+        found.append(("SEO_SUITE['DEFAULTS']['robots']", defaults["robots"]))
+    site_defaults = _raw("SITE_DEFAULTS")
+    if isinstance(site_defaults, dict):
+        for site_id, layer in site_defaults.items():
+            if isinstance(layer, dict) and "robots" in layer:
+                found.append((f"SEO_SUITE['SITE_DEFAULTS'][{site_id!r}]['robots']", layer["robots"]))
+    return found
+
+
+def _robots_messages(label: str, value: Any) -> list[checks.CheckMessage]:
+    from django.core.exceptions import ValidationError
+
+    from .robots import RobotsDirectives
+
+    if value is None or value == "":
+        return []  # an explicit empty: no robots meta
+    try:
+        directives = RobotsDirectives.from_value(value)
+        directives.validate()
+    except (TypeError, ValueError, ValidationError) as exc:
+        reason = "; ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        return [
+            checks.Error(
+                f"{label} = {value!r} is not a valid robots value ({reason}).",
+                hint="Use a string such as 'noindex, nofollow', a dict such as {'index': False}, "
+                "or a seo_suite.robots.RobotsDirectives.",
+                id="seo_suite.E031",
+            )
+        ]
+    odd = [*directives.ineffective, *directives.unknown]
+    if not odd:
+        return []
+    return [
+        checks.Warning(
+            f"{label} has robots directives that Google ignores or that no major search engine documents: "
+            f"{', '.join(odd)}.",
+            hint="noarchive and nocache are still read by Bing; noodp, noydir and nositelinkssearchbox are retired. "
+            "Remove the others, or silence seo_suite.W033 if you need them for another crawler.",
+            id="seo_suite.W033",
+        )
+    ]
+
+
+def check_robots_values(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E031 / W033: ``robots`` values in the settings must parse; flag ineffective and unknown tokens."""
+    messages: list[checks.CheckMessage] = []
+    for label, value in _settings_robots_values():
+        messages.extend(_robots_messages(label, value))
+    return messages
+
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -429,6 +490,7 @@ ALL_CHECKS = (
     check_default_schema_profiles,
     check_indexing_guard_types,
     check_indexing_guard_config,
+    check_robots_values,
 )
 
 #: Checks that run only under ``manage.py check --deploy``.
