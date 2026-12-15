@@ -56,6 +56,9 @@ DEFAULTS: dict[str, Any] = {
     "JSONLD_SERIALIZER": "seo_suite.schema.default_serializer",
     # --- admin ---
     "ADMIN_GROUP_APPS": True,  # merge seo_suite* apps into one admin index section
+    # --- redirects (seo_suite.contrib.redirects) ---
+    "REDIRECTS_REGEX": False,  # try enabled regex rules after exact rules; off: regex rows are ignored
+    "REDIRECTS_TRACK_HITS": False,  # approximate hit counts, at most one write per rule per process a minute
 }
 
 # Settings expressed as dotted import strings, resolved lazily to objects.

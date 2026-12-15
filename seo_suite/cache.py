@@ -488,3 +488,36 @@ def connect_robots_invalidation() -> None:
 
 def _on_robots_change(sender, instance, **kwargs):
     invalidate_robots(instance.site_id, using=kwargs.get("using"))
+
+
+# --- redirect rules (seo_suite.contrib.redirects) -----------------------------
+# One generation counter for every redirect rule. Lookup results are cached under
+# keys that carry it, so bumping it expires them all. Bulk writes (import,
+# flatten) send no signals and call invalidate_redirects() once themselves.
+# Without a cache the counter lives in this process only: it still tells the
+# in-process regex memo that a rule changed here.
+
+_redirects_local_generation = 0
+
+
+def _redirects_key() -> str:
+    return f"{_prefix()}:gen:redirects"
+
+
+def redirects_generation() -> int:
+    """The current redirect-rule generation: the shared counter with caching on, else the process counter."""
+    if cache_enabled():
+        return _read_counter(_redirects_key())
+    return _redirects_local_generation
+
+
+def invalidate_redirects(using=None) -> None:
+    """Expire every cached redirect lookup after rules change (runs on commit)."""
+
+    def bump() -> None:
+        global _redirects_local_generation
+        _redirects_local_generation += 1
+        if cache_enabled():
+            _bump_counter(_redirects_key())
+
+    _after_commit(bump, using=using)
