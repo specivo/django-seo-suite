@@ -40,6 +40,12 @@ ID                        Level    Condition
 ``seo_suite.E041``        Error    ``SITEMAP_EXCLUDE`` is not a list of strings
 ``seo_suite.E042``        Error    ``SITEMAP_CACHE_TTL`` is not a number of 0 or more
 ``seo_suite.W040``        Warning  a ``SITEMAP_EXCLUDE`` entry does not start with ``/`` (it can never match)
+``seo_suite.E046``        Error    ``SITEMAP_HIDDEN`` is malformed (nothing hidden is served; the sections stay hidden)
+``seo_suite.E047``        Error    a ``ROBOTS_SITEMAP_URLS`` entry points at a hidden sitemap
+``seo_suite.W046``        Warning  a hidden sitemap path has fewer than 16 hard-to-guess characters
+``seo_suite.W047``        Warning  ``SITEMAP_HIDDEN["public_index"]`` is ``False`` while some sections are public
+``seo_suite.W048``        Warning  a hidden section's file is outside the folder of the hidden index
+``seo_suite.W049``        Warning  the ``SITEMAP_HIDDEN`` ``secret_path_env`` variable is not set
 ========================  =======  ===========================================================
 """
 
@@ -685,6 +691,10 @@ from .maintenance_checks import check_purge_settings, check_purge_targets  # noq
 # isort: split
 from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E402
 
+# --- hidden sitemaps (E046, E047, W046, W047, W048, W049): seo_suite/sitemaps/checks.py ---
+# isort: split
+from .sitemaps.checks import check_hidden_robots, check_hidden_sitemaps  # noqa: E402
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -712,6 +722,9 @@ ALL_CHECKS = (
     # sitemaps
     check_sitemaps,
     check_sitemap_settings,
+    # hidden sitemaps
+    check_hidden_sitemaps,
+    check_hidden_robots,
 )
 
 #: Checks that run only under ``manage.py check --deploy``.
