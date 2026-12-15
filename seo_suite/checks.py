@@ -31,6 +31,7 @@ ID                        Level    Condition
 ``seo_suite.W036``        Warning  header settings are set but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
 ``seo_suite.E033``        Error    the AI crawler data file shipped with the package cannot be loaded
 ``seo_suite.I030``        Info     the AI crawler data file was reviewed more than a year ago
+``seo_suite.E034``        Error    a ``VERIFICATION`` entry is malformed (provider key, value, ``other`` name, shape)
 ========================  =======  ===========================================================
 """
 
@@ -651,6 +652,24 @@ def check_ai_crawler_data(app_configs=None, **kwargs) -> list[checks.CheckMessag
     ]
 
 
+# --- site-verification meta tags (E034) ---------------------------------------------
+
+
+def check_verification(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E034: every ``VERIFICATION`` entry must be valid; invalid ones are not rendered."""
+    from .verification import safe_build_table
+
+    return [
+        checks.Error(
+            f"{problem}.",
+            hint='Paste only the token from the content="..." attribute, not the whole <meta> tag. '
+            "Invalid entries are left out of the page. For anything else, use extra_head.",
+            id="seo_suite.E034",
+        )
+        for problem in safe_build_table(_raw("VERIFICATION")).problems
+    ]
+
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -670,6 +689,8 @@ ALL_CHECKS = (
     check_robots_header_config,
     # AI crawler presets
     check_ai_crawler_data,
+    # site-verification meta tags
+    check_verification,
 )
 
 #: Checks that run only under ``manage.py check --deploy``.
