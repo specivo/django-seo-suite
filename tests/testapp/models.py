@@ -345,3 +345,29 @@ class RegisteredDoc(models.Model):
 
     def get_absolute_url(self):
         return f"/docs/{self.slug}/"
+
+
+# --- sitemap images -------------------------------------------------------------
+
+
+class ArticlePhoto(models.Model):
+    """A gallery row of an ``Article``: read through ``entry_prefetch_related = ("photos",)``."""
+
+    article = models.ForeignKey(Article, on_delete=models.CASCADE, related_name="photos")
+    image = models.FileField(upload_to="photos/", max_length=500)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class Gallery(models.Model):
+    """A model with a ``cover`` file field, read by ``SeoSitemap``'s default ``image_fields``."""
+
+    slug = models.SlugField(max_length=100)
+    cover = models.FileField(upload_to="covers/", max_length=500, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+    def get_absolute_url(self):
+        return f"/galleries/{self.slug}/"
