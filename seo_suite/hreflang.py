@@ -5,14 +5,20 @@
 language (plus an optional ``x-default``). Use it from a view's
 ``get_seo_metadata`` to populate ``hreflang``; the ``{% seo_hreflang %}`` tag and
 the sitemap alternates then agree because both derive from ``LANGUAGES``.
+
+URLs are made absolute like the canonical (``CANONICAL_DOMAIN``,
+``FORCE_HTTPS_CANONICAL``, else the request host); without a request and
+without ``CANONICAL_DOMAIN`` they stay relative paths.
 """
 
 from __future__ import annotations
 
 from django.conf import settings as django_settings
 
+from .canonical import absolutize
 from .conf import get_settings
 from .metadata import HreflangAlt
+from .providers import Context
 
 
 def build_hreflang_alternates(path, request=None, *, languages=None, include_x_default=None):
@@ -23,8 +29,12 @@ def build_hreflang_alternates(path, request=None, *, languages=None, include_x_d
     if include_x_default is None:
         include_x_default = get_settings()["HREFLANG_X_DEFAULT"]
 
+    context = Context(request=request)
+
     def _abs(url: str) -> str:
-        return request.build_absolute_uri(url) if request is not None else url
+        # Same rules as the canonical: CANONICAL_DOMAIN, FORCE_HTTPS_CANONICAL,
+        # then the request host. Without either, the path stays relative.
+        return absolutize(url, context)
 
     alternates = [HreflangAlt(code, _abs(translate_url(path, code))) for code in languages]
 

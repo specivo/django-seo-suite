@@ -99,6 +99,64 @@ class TestPrecedence:
         assert result2.title == "object"  # object (40) still wins over ext (35)
 
 
+class TestSocialMergeThroughResolver:
+    """Image precedence and explicit empties end to end (resolver + template)."""
+
+    @staticmethod
+    def _render(result):
+        from django.template import Context as TplContext
+        from django.template import Template
+
+        return Template("{% load seo_suite %}{% seo_head %}").render(TplContext({"seo": result}))
+
+    def test_object_image_beats_default_og_image(self, resolver):
+        with override_settings(SEO_SUITE={"DEFAULTS": {"og": {"image": "/default.png"}}}):
+            obj = _DummyObject(SeoMetadata.partial(og_image="/obj.png"))
+            result = resolver.resolve(Context(path="/", object=obj))
+        out = self._render(result)
+        assert '<meta property="og:image" content="/obj.png">' in out
+        assert '<meta name="twitter:image" content="/obj.png">' in out
+        assert "/default.png" not in out
+
+    def test_view_empty_og_image_clears_object_image(self, resolver):
+        from django.views.generic import TemplateView
+
+        from seo_suite.providers.view_mixin import SeoViewMixin
+
+        class _View(SeoViewMixin, TemplateView):
+            seo_og_image = ""
+
+        obj = _DummyObject(SeoMetadata.partial(og_image="/obj.png", title="T"))
+        with override_settings(SEO_SUITE={"DEFAULTS": {"og": {"image": "/default.png"}}}):
+            result = resolver.resolve(Context(path="/", object=obj, view=_View()))
+        out = self._render(result)
+        assert "og:image" not in out
+        assert "twitter:image" not in out
+        assert '<meta name="twitter:card" content="summary">' in out
+
+    def test_view_jsonld_none_drops_object_profiles(self, resolver):
+        obj = _DummyObject(SeoMetadata.partial(jsonld=[{"@type": "Article"}]))
+        view = _DummyObject(SeoMetadata.partial(jsonld=None))
+        result = resolver.resolve(Context(path="/", object=obj, view=view))
+        assert result.jsonld == []
+
+    def test_view_jsonld_list_still_accumulates(self, resolver):
+        obj = _DummyObject(SeoMetadata.partial(jsonld=[{"@type": "Article"}]))
+        view = _DummyObject(SeoMetadata.partial(jsonld=[{"@type": "BreadcrumbList"}]))
+        result = resolver.resolve(Context(path="/", object=obj, view=view))
+        assert result.jsonld == [{"@type": "Article"}, {"@type": "BreadcrumbList"}]
+
+    def test_layer_above_og_clear_sets_keys_again(self, resolver):
+        provider_registry.register(
+            _StubProvider(SeoMetadata.partial(og={"type": "article", "site_name": "Acme"}), PRECEDENCE_PATH)
+        )
+        obj = _DummyObject(SeoMetadata.partial(og=None))
+        view = _DummyObject(SeoMetadata.partial(og={"type": "website"}))
+        result = resolver.resolve(Context(path="/", object=obj, view=view))
+        assert result.og.get("type") == "website"
+        assert "site_name" not in result.og
+
+
 class TestProviderDiscovery:
     def test_no_registry_providers_means_no_db_layer(self, resolver):
         assert len(provider_registry) == 0

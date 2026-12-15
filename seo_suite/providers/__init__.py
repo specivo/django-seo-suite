@@ -27,7 +27,16 @@ PRECEDENCE_VIEW = 50
 
 @dataclass
 class Context:
-    """Everything a provider may need to resolve metadata for one request."""
+    """Everything a provider may need to resolve metadata for one request.
+
+    ``extra`` is a free-form dict for hints between the caller and providers.
+    Keys the package itself reads:
+
+    * ``"skip_schema"``: when true, ``SeoModelMixin`` and ``SeoViewMixin`` build
+      no JSON-LD. ``SeoSitemap`` sets it, because a sitemap needs only the
+      canonical and the robots value, not the schema profiles (which may query
+      related objects).
+    """
 
     request: Any = None
     view: Any = None

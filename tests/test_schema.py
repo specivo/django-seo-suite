@@ -410,3 +410,83 @@ class TestDefaultSchemaProfiles:
         with override_settings(SEO_SUITE={"DEFAULT_SCHEMA_PROFILES": []}):
             result = get_resolver().resolve(Context(path="/"))
         assert not result.jsonld
+
+
+class TestAbsoluteSchemaUrls:
+    """Schema URLs follow CANONICAL_DOMAIN / FORCE_HTTPS_CANONICAL."""
+
+    @staticmethod
+    def _ctx(secure=False):
+        from django.test import RequestFactory
+
+        return Context(request=RequestFactory().get("/", secure=secure))
+
+    def test_article_image_absolute(self):
+        block = build_profiles(["Article"], _FakeArticle(), self._ctx())[0]
+        assert block["image"] == "https://testserver/img/news.jpg"
+        assert block["mainEntityOfPage"] == "https://testserver/news/big/"
+
+    def test_product_image_absolute(self):
+        class _Obj:
+            name = "Widget"
+            image = "/img/w.png"
+
+        block = build_profiles(["Product"], _Obj(), self._ctx())[0]
+        assert block["image"] == "https://testserver/img/w.png"
+
+    def test_article_image_canonical_domain_without_request(self):
+        from django.test import override_settings
+
+        with override_settings(SEO_SUITE={"CANONICAL_DOMAIN": "example.com"}):
+            block = build_profiles(["Article"], _FakeArticle(), Context())[0]
+        assert block["image"] == "https://example.com/img/news.jpg"
+        assert block["mainEntityOfPage"] == "https://example.com/news/big/"
+
+    def test_cdn_image_keeps_host(self):
+        class _Obj(_FakeArticle):
+            image = "//cdn.example.com/a.png"
+
+        block = build_profiles(["Article"], _Obj(), self._ctx())[0]
+        assert block["image"] == "https://cdn.example.com/a.png"
+
+    def test_schema_image_hook_value_stays_verbatim(self):
+        class _Obj(_FakeArticle):
+            def get_schema_image(self, key, context=None):
+                return "/img/hook.jpg"
+
+        block = build_profiles(["Article"], _Obj(), self._ctx())[0]
+        assert block["image"] == "/img/hook.jpg"
+
+    def test_breadcrumb_items_absolute(self):
+        class _Obj:
+            def get_breadcrumbs(self):
+                return [("Home", "/"), ("Blog", "https://other.example.org/blog/")]
+
+        block = build_profiles(["BreadcrumbList"], _Obj(), self._ctx())[0]
+        items = [el["item"] for el in block["itemListElement"]]
+        assert items == ["https://testserver/", "https://other.example.org/blog/"]
+
+    def test_website_and_organization_url_follow_canonical_domain(self):
+        from django.test import override_settings
+
+        with override_settings(SEO_SUITE={"CANONICAL_DOMAIN": "example.com"}):
+            website, org = build_profiles(["WebSite", "Organization"], object(), self._ctx())
+            no_request = build_profiles(["WebSite"], object(), Context())[0]
+        assert website["url"] == "https://example.com/"
+        assert org["url"] == "https://example.com/"
+        assert no_request["url"] == "https://example.com/"
+
+    def test_website_url_forced_https_for_http_request(self):
+        website = build_profiles(["WebSite"], object(), self._ctx(secure=False))[0]
+        assert website["url"] == "https://testserver/"
+
+    def test_website_url_request_scheme_without_force_https(self):
+        from django.test import override_settings
+
+        with override_settings(SEO_SUITE={"FORCE_HTTPS_CANONICAL": False}):
+            website = build_profiles(["WebSite"], object(), self._ctx(secure=False))[0]
+        assert website["url"] == "http://testserver/"
+
+    def test_website_without_request_or_domain_has_no_url(self):
+        website = build_profiles(["WebSite"], object(), Context())[0]
+        assert "url" not in website

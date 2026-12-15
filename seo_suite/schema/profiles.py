@@ -21,6 +21,7 @@ import inspect
 import logging
 from typing import Any
 
+from ..canonical import _is_absolute, absolutize
 from .registry import SchemaProfile, schema_registry
 
 logger = logging.getLogger("seo_suite")
@@ -102,12 +103,13 @@ def _canonical(obj: Any, context) -> Any:
     url = _read(obj, "get_absolute_url")
     if not url:
         return None
-    request = getattr(context, "request", None)
-    if request is not None and url.startswith("/"):
-        from ..canonical import make_canonicalizer
+    return absolutize(url, context)
 
-        return make_canonicalizer(context)(url)
-    return url
+
+def _site_url(context) -> str | None:
+    """Absolute home URL from ``CANONICAL_DOMAIN`` or the request, else ``None``."""
+    url = absolutize("/", context)
+    return url if _is_absolute(url) else None
 
 
 class _BaseProfile(SchemaProfile):
@@ -163,9 +165,9 @@ class WebSiteProfile(_BaseProfile):
         name = og.get("site_name") or _read(obj, "site_name")
         if name:
             data["name"] = name
-        request = getattr(context, "request", None)
-        if request is not None:
-            data["url"] = request.build_absolute_uri("/")
+        url = _site_url(context)
+        if url:
+            data["url"] = url
 
     def _is_meaningful(self, data):
         return True
@@ -182,9 +184,9 @@ class OrganizationProfile(_BaseProfile):
         name = og.get("site_name") or _read(obj, "name")
         if name:
             data["name"] = name
-        request = getattr(context, "request", None)
-        if request is not None:
-            data["url"] = request.build_absolute_uri("/")
+        url = _site_url(context)
+        if url:
+            data["url"] = url
 
 
 class PersonProfile(_BaseProfile):
@@ -215,7 +217,7 @@ class BreadcrumbListProfile(_BaseProfile):
                 continue
             element = {"@type": "ListItem", "position": position, "name": name}
             if url:
-                element["item"] = url
+                element["item"] = absolutize(url, context)
             items.append(element)
         if items:
             data["itemListElement"] = items
@@ -245,7 +247,7 @@ class ArticleProfile(_BaseProfile):
             data["description"] = desc
         image = _read(obj, "og_image", "image", "cover_image", "thumbnail")
         if image:
-            data["image"] = image
+            data["image"] = absolutize(image, context)
         published = _read(obj, "date_published", "published_at", "published", "pub_date", "created")
         if published:
             data["datePublished"] = _isoformat(published)
@@ -308,7 +310,7 @@ class ProductProfile(_BaseProfile):
             data["description"] = desc
         image = _read(obj, "og_image", "image", "cover_image")
         if image:
-            data["image"] = image
+            data["image"] = absolutize(image, context)
         sku = _read(obj, "sku")
         if sku:
             data["sku"] = sku

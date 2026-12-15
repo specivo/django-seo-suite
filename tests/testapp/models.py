@@ -72,3 +72,45 @@ class ExternalCode(models.Model):
 
     class Meta:
         app_label = "testapp"
+
+
+class Listing(models.Model):
+    """A plain model (no SEO mixin), like a third-party model; for SeoObject/SeoPath overrides."""
+
+    name = models.CharField(max_length=200)
+    slug = models.SlugField(default="listing")
+
+    class Meta:
+        app_label = "testapp"
+
+    def __str__(self):
+        return self.name
+
+    def get_absolute_url(self):
+        return f"/listings/{self.slug}/"
+
+
+class Author(models.Model):
+    name = models.CharField(max_length=200)
+
+    class Meta:
+        app_label = "testapp"
+
+    def __str__(self):
+        return self.name
+
+
+class Post(SeoModelMixin, models.Model):
+    """``Article`` JSON-LD reads ``author``, a related object (one query when not prefetched)."""
+
+    title = models.CharField(max_length=200)
+    slug = models.SlugField(default="post")
+    author = models.ForeignKey(Author, on_delete=models.CASCADE)
+
+    SEO_SCHEMA_PROFILES = ["Article"]
+
+    class Meta:
+        app_label = "testapp"
+
+    def get_absolute_url(self):
+        return f"/posts/{self.slug}/"
