@@ -377,9 +377,13 @@ class Gallery(models.Model):
 
 
 class ArticleVideo(models.Model):
-    """A video row of an ``Article``: read through ``entry_prefetch_related = ("videos",)``."""
+    """A video row of an ``Article``: read through ``entry_prefetch_related = ("videos",)``.
 
-    article = models.ForeignKey(Article, on_delete=models.CASCADE, related_name="videos")
+    No cascade and no constraint, so deleting an ``Article`` costs the same queries as
+    before this model existed (other tests count them).
+    """
+
+    article = models.ForeignKey(Article, on_delete=models.DO_NOTHING, db_constraint=False, related_name="videos")
     title = models.CharField(max_length=200)
     description = models.TextField()
     thumbnail = models.FileField(upload_to="thumbs/", max_length=500)
