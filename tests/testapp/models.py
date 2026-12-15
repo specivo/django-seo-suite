@@ -140,3 +140,87 @@ class PerfRecord(models.Model):
 
     class Meta:
         app_label = "testapp"
+
+
+# --- proxies and multi-table inheritance (cache invalidation) -----------------
+
+
+class PageProxy(Page):
+    """A proxy of a ``SeoModelMixin`` model: shares the concrete model's cache keys."""
+
+    class Meta:
+        proxy = True
+        app_label = "testapp"
+
+
+class ListingProxy(Listing):
+    """A proxy of a plain model, for ``OBJECT_MODELS`` cases."""
+
+    class Meta:
+        proxy = True
+        app_label = "testapp"
+
+
+class Note(models.Model):
+    """A plain model that only gains SEO metadata through a proxy (``SeoNote``)."""
+
+    title = models.CharField(max_length=200)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class SeoNote(SeoModelMixin, Note):
+    class Meta:
+        proxy = True
+        app_label = "testapp"
+
+
+class Place(SeoModelMixin, models.Model):
+    """Multi-table inheritance parent that carries SEO metadata."""
+
+    title = models.CharField(max_length=200)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class Restaurant(Place):
+    cuisine = models.CharField(max_length=50, blank=True)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class Venue(models.Model):
+    """Plain multi-table inheritance parent, for ``OBJECT_MODELS`` cases."""
+
+    name = models.CharField(max_length=200)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class Theatre(Venue):
+    seats = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class Bistro(Restaurant):
+    """Third level: shares its primary key with ``Restaurant`` and ``Place``."""
+
+    class Meta:
+        app_label = "testapp"
+
+
+class Kiosk(Venue):
+    """A parent link hidden from reverse relations (``related_name="+"``)."""
+
+    venue_link = models.OneToOneField(
+        Venue, on_delete=models.CASCADE, parent_link=True, primary_key=True, related_name="+"
+    )
+
+    class Meta:
+        app_label = "testapp"
