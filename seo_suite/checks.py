@@ -36,6 +36,16 @@ ID                        Level    Condition
 ``seo_suite.E011``        Error    a purge target's retention, row cap or age field is not usable
 ``seo_suite.W010``        Warning  a purge target has neither a retention period nor a row cap
 ``seo_suite.W011``        Warning  a purge target's age field has no index of its own
+``seo_suite.E040``        Error    a ``SITEMAPS`` entry is not importable, not a ``Sitemap`` subclass, or badly named
+``seo_suite.E041``        Error    ``SITEMAP_EXCLUDE`` is not a list of strings
+``seo_suite.E042``        Error    ``SITEMAP_CACHE_TTL`` is not a number of 0 or more
+``seo_suite.W040``        Warning  a ``SITEMAP_EXCLUDE`` entry does not start with ``/`` (it can never match)
+``seo_suite.E046``        Error    ``SITEMAP_HIDDEN`` is malformed (nothing hidden is served; the sections stay hidden)
+``seo_suite.E047``        Error    a ``ROBOTS_SITEMAP_URLS`` entry points at a hidden sitemap
+``seo_suite.W046``        Warning  a hidden sitemap path has fewer than 16 hard-to-guess characters
+``seo_suite.W047``        Warning  ``SITEMAP_HIDDEN["public_index"]`` is ``False`` while some sections are public
+``seo_suite.W048``        Warning  a hidden section's file is outside the folder of the hidden index
+``seo_suite.W049``        Warning  the ``SITEMAP_HIDDEN`` ``secret_path_env`` variable is not set
 ========================  =======  ===========================================================
 """
 
@@ -77,7 +87,7 @@ def _load(value: Any) -> tuple[Any, str | None]:
 
 
 def _caching_enabled() -> bool:
-    for key in ("CACHE_TTL", "ROBOTS_CACHE_TTL"):
+    for key in ("CACHE_TTL", "ROBOTS_CACHE_TTL", "SITEMAP_CACHE_TTL"):
         try:
             if (_raw(key) or 0) > 0:
                 return True
@@ -147,7 +157,7 @@ def check_cache_backend(app_configs=None, **kwargs) -> list[checks.CheckMessage]
             checks.Warning(
                 f"SEO_SUITE caching is enabled but cache {alias!r} uses DummyCache.",
                 hint="Caching is configured but will store nothing; point CACHE_BACKEND at a real cache "
-                "or set CACHE_TTL and ROBOTS_CACHE_TTL to 0.",
+                "or set CACHE_TTL, ROBOTS_CACHE_TTL and SITEMAP_CACHE_TTL to 0.",
                 id="seo_suite.W006",
             )
         ]
@@ -677,6 +687,14 @@ def check_verification(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
 # --- purging tables that grow (E010, E011, W010, W011): seo_suite/maintenance_checks.py ---
 from .maintenance_checks import check_purge_settings, check_purge_targets  # noqa: E402
 
+# --- sitemaps (E040, E041, E042, W040): seo_suite/sitemaps/checks.py ---
+# isort: split
+from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E402
+
+# --- hidden sitemaps (E046, E047, W046, W047, W048, W049): seo_suite/sitemaps/checks.py ---
+# isort: split
+from .sitemaps.checks import check_hidden_robots, check_hidden_sitemaps  # noqa: E402
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -701,6 +719,12 @@ ALL_CHECKS = (
     # purging tables that grow
     check_purge_settings,
     check_purge_targets,
+    # sitemaps
+    check_sitemaps,
+    check_sitemap_settings,
+    # hidden sitemaps
+    check_hidden_sitemaps,
+    check_hidden_robots,
 )
 
 #: Checks that run only under ``manage.py check --deploy``.

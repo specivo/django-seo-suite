@@ -1,0 +1,43 @@
+"""Sitemaps: ``SeoSitemap``, section discovery, the index and section views, static files.
+
+Public names (SemVer):
+
+* :class:`SeoSitemap` (``seo_suite.sitemaps.base``): a ``django.contrib.sitemaps.Sitemap``
+  driven by the resolver; works with Django's own sitemap views too.
+* :func:`get_sitemaps` / :func:`get_sitemap_classes` / :func:`sitemap_sections`
+  (``seo_suite.sitemaps.discovery``): which sections the project serves, from
+  ``SEO_SUITE["SITEMAPS"]`` (``sitemap_sections`` also lists unusable entries with the reason).
+* ``SeoSitemap`` hooks and attributes: ``include_item``, ``get_seo_site_id``, ``limit``,
+  ``lastmod_field`` (``AUTO``), ``exclude_noindex``, ``exclude_cross_host_canonical``,
+  ``cache_models``. Methods and attributes starting with ``_seo`` are internal.
+* ``seo_suite.sitemaps.urls``: ``/sitemap.xml`` (index) and ``/sitemap-<section>.xml``.
+* The templates ``seo_suite/sitemap.xml`` (context ``urlset``, ``namespaces``) and
+  ``seo_suite/sitemap_index.xml`` (``sitemaps`` with ``location``, ``last_mod``). URL dicts
+  may gain keys in later releases (image, video and news entries).
+* Hidden sitemaps (``SEO_SUITE["SITEMAP_HIDDEN"]``): :func:`hidden_sitemaps`,
+  :class:`HiddenSitemaps`, :class:`HiddenTarget`, :func:`generate_secret_path`
+  (``seo_suite.sitemaps.hidden``); ``get_sitemaps(include_hidden=True)``.
+* ``manage.py seo_sitemap build``: the same pages written as static files. The command
+  and its exit codes are public; ``seo_suite.sitemaps.build`` itself is internal.
+
+Importing this package needs neither ``django.contrib.sitemaps`` nor
+``django.contrib.sites`` in ``INSTALLED_APPS``.
+"""
+
+from .base import AUTO, SeoSitemap
+from .discovery import SitemapSection, get_sitemap_classes, get_sitemaps, sitemap_sections
+from .hidden import HiddenSitemaps, HiddenTarget, generate_secret_path, hidden_sitemaps
+
+__all__ = [
+    "AUTO",
+    "SeoSitemap",
+    "SitemapSection",
+    "get_sitemap_classes",
+    "get_sitemaps",
+    "sitemap_sections",
+    # hidden sitemaps
+    "HiddenSitemaps",
+    "HiddenTarget",
+    "generate_secret_path",
+    "hidden_sitemaps",
+]
