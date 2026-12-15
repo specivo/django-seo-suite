@@ -142,15 +142,14 @@ class TestResolvedLocation:
         SeoPath.objects.create(path="/listings/l/", canonical="/canon-path/")
         assert _locations(_sitemap(Listing.objects.all())) == ["https://example.com/canon-path/"]
 
-    def test_cross_domain_canonical_left_out(self):
+    def test_cross_domain_canonical_left_out_when_enabled(self):
         item = _Item("/fallback/", canonical="https://other.example.org/x/")
-        assert _locations(_sitemap([item])) == []
+        assert _locations(_sitemap([item], exclude_cross_host_canonical=True)) == []
 
-    def test_cross_domain_canonical_kept_on_own_url_when_disabled(self):
-        # The 0.4.0 behaviour: the item's own URL, not the other host's.
+    def test_cross_domain_canonical_kept_on_own_url_by_default(self):
+        # The 0.4.0 behaviour, kept by default: the item's own URL, not the other host's.
         item = _Item("/fallback/", canonical="https://other.example.org/x/")
-        sitemap = _sitemap([item], exclude_cross_host_canonical=False)
-        assert _locations(sitemap) == ["https://example.com/fallback/"]
+        assert _locations(_sitemap([item])) == ["https://example.com/fallback/"]
 
     def test_same_domain_absolute_canonical_reduced_to_path(self):
         item = _Item("/fallback/", canonical="https://example.com/abs/?x=1")

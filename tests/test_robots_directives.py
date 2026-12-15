@@ -288,6 +288,55 @@ class TestIsNoindex:
 # ---- finalize, merge across the ladder ---------------------------------------
 
 
+@pytest.fixture
+def normalise_on(settings):
+    """``ROBOTS_NORMALISE`` on: robots strings are written normalised (off by default)."""
+    settings.SEO_SUITE = {**settings.SEO_SUITE, "ROBOTS_NORMALISE": True}
+
+
+class TestFinalizeByDefault:
+    """Off by default, a string is written exactly as stored: an upgrade changes no robots tag."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("index,follow", "index,follow"),
+            ("NOINDEX,NOFOLLOW", "NOINDEX,NOFOLLOW"),
+            ("noodp,noydir", "noodp,noydir"),
+            ("  noarchive ,nosnippet  ", "  noarchive ,nosnippet  "),
+            (" , ", " , "),
+            ("", ""),
+            ({"index": False}, "noindex"),
+            (R(index=False, nosnippet=True), "noindex, nosnippet"),
+            (UNSET, None),
+            (None, None),
+        ],
+    )
+    def test_strings_are_kept_and_structured_values_serialised(self, value, expected):
+        assert SeoMetadata.partial(robots=value).finalize().robots == expected
+
+    def test_receiver_string_is_kept_and_dict_serialised(self):
+        from seo_suite.signals import seo_metadata_resolved
+
+        values = iter(["NOINDEX,follow", {"nofollow": True}])
+
+        def receiver(metadata, **kwargs):
+            metadata.robots = next(values)
+
+        seo_metadata_resolved.connect(receiver)
+        try:
+            assert Resolver().resolve(Context()).robots == "NOINDEX,follow"
+            assert Resolver().resolve(Context()).robots == "nofollow"
+        finally:
+            seo_metadata_resolved.disconnect(receiver)
+
+    def test_is_noindex_reads_the_raw_string(self):
+        finalized = SeoMetadata.partial(robots="NOINDEX,follow").finalize()
+        assert is_noindex(finalized.robots)
+        assert finalized.robots_directives == R(index=False, follow=True)
+
+
+@pytest.mark.usefixtures("normalise_on")
 class TestFinalize:
     @pytest.mark.parametrize(
         ("value", "expected"),
@@ -348,7 +397,10 @@ class TestFinalize:
 
 
 class TestMergeLadder:
-    """The whole value of the highest layer wins; RobotsDirectives and dicts work in every layer."""
+    """The whole value of the highest layer wins; RobotsDirectives and dicts work in every layer.
+
+    With ``ROBOTS_NORMALISE`` on, so every form compares equal.
+    """
 
     def _resolve(self, **context):
         return Resolver().resolve(Context(**context))
@@ -356,19 +408,23 @@ class TestMergeLadder:
     @pytest.mark.parametrize("value", ["noindex,follow", {"index": False, "follow": True},
                                        R(index=False, follow=True)])
     def test_global_defaults(self, value):
-        with override_settings(SEO_SUITE={"DEFAULTS": {"robots": value}}):
+        with override_settings(SEO_SUITE={"ROBOTS_NORMALISE": True, "DEFAULTS": {"robots": value}}):
             assert self._resolve().robots == "noindex, follow"
 
     @pytest.mark.parametrize("value", ["nofollow", {"follow": False}, R(follow=False)])
     def test_site_defaults_replace_the_whole_value(self, value):
-        conf = {"DEFAULTS": {"robots": "index, follow, max-snippet:5"}, "SITE_DEFAULTS": {None: {"robots": value}}}
+        conf = {
+            "ROBOTS_NORMALISE": True,
+            "DEFAULTS": {"robots": "index, follow, max-snippet:5"},
+            "SITE_DEFAULTS": {None: {"robots": value}},
+        }
         with override_settings(SEO_SUITE=conf):
             assert self._resolve().robots == "nofollow"
 
     @pytest.mark.parametrize(("value", "expected"), [("", ""), (None, None), (UNSET, "index, follow")])
     def test_empties_and_unset(self, value, expected):
         view = types.SimpleNamespace(get_seo_metadata=lambda context: SeoMetadata.partial(robots=value))
-        with override_settings(SEO_SUITE={"DEFAULTS": {"robots": "index,follow"}}):
+        with override_settings(SEO_SUITE={"ROBOTS_NORMALISE": True, "DEFAULTS": {"robots": "index,follow"}}):
             assert self._resolve(view=view).robots == expected
 
     def test_object_and_view_layers(self):
@@ -377,7 +433,7 @@ class TestMergeLadder:
         class View(SeoViewMixin):
             seo_robots = {"nofollow": True}
 
-        with override_settings(SEO_SUITE={"DEFAULTS": {"robots": "index,follow"}}):
+        with override_settings(SEO_SUITE={"ROBOTS_NORMALISE": True, "DEFAULTS": {"robots": "index,follow"}}):
             assert self._resolve(object=obj).robots == "noindex"
             assert self._resolve(object=obj, view=View()).robots == "nofollow"
 
@@ -387,7 +443,7 @@ class TestMergeLadder:
         class View(SeoViewMixin):
             seo_robots = R.from_value(defaults["robots"]) | R(nosnippet=True)
 
-        with override_settings(SEO_SUITE={"DEFAULTS": defaults}):
+        with override_settings(SEO_SUITE={"ROBOTS_NORMALISE": True, "DEFAULTS": defaults}):
             assert self._resolve(view=View()).robots == "index, follow, nosnippet"
 
     @pytest.mark.django_db
@@ -398,7 +454,7 @@ class TestMergeLadder:
 
         SeoPath.objects.create(path="/robots-row/", robots="NOINDEX,follow")
         SeoPath.objects.create(path="/blank-row/", robots="", title="Blank")
-        with override_settings(SEO_SUITE={"DEFAULTS": {"robots": "index,follow"}}):
+        with override_settings(SEO_SUITE={"ROBOTS_NORMALISE": True, "DEFAULTS": {"robots": "index,follow"}}):
             assert self._resolve(path="/robots-row/").robots == "noindex, follow"
             assert self._resolve(path="/blank-row/").robots == "index, follow"  # blank = no opinion
 
@@ -407,7 +463,7 @@ class TestMergeLadder:
         from tests.testapp.models import Product
 
         product = Product(name="p", seo_robots="noindex")
-        with override_settings(SEO_SUITE={"DEFAULTS": {"robots": "index,follow"}}):
+        with override_settings(SEO_SUITE={"ROBOTS_NORMALISE": True, "DEFAULTS": {"robots": "index,follow"}}):
             assert self._resolve(object=product).robots == "noindex"
 
     @pytest.mark.django_db
@@ -417,7 +473,7 @@ class TestMergeLadder:
 
         counts = []
         for value in ("index,follow", R(index=False, max_snippet=5), {"noindex": True}):
-            with override_settings(SEO_SUITE={"DEFAULTS": {"robots": value}}):
+            with override_settings(SEO_SUITE={"ROBOTS_NORMALISE": True, "DEFAULTS": {"robots": value}}):
                 with CaptureQueriesContext(connection) as ctx:
                     self._resolve(path="/no-queries/")
             counts.append(len(ctx.captured_queries))
@@ -429,7 +485,7 @@ class TestCachedEntries:
     def test_entry_from_before_normalisation_still_loads(self):
         from seo_suite.cache import cache_set, make_key
 
-        conf = {"CACHE_TTL": 300, "DEFAULTS": {"robots": "index,follow"}}
+        conf = {"ROBOTS_NORMALISE": True, "CACHE_TTL": 300, "DEFAULTS": {"robots": "index,follow"}}
         with override_settings(SEO_SUITE=conf):
             context = Context(path="/old-entry/")
             key = make_key(context)
@@ -683,13 +739,14 @@ class TestReviewRegressions:
         assert R.parse(text).unavailable_after is None
         assert SeoMetadata.partial(robots=text).finalize().robots.startswith("unavailable_after:")
 
-    def test_finalize_survives_any_error(self, monkeypatch, caplog):
+    def test_finalize_survives_any_error(self, monkeypatch, caplog, settings):
         from seo_suite import metadata
 
         def broken(text):
             raise RuntimeError("boom")
 
         monkeypatch.setattr(metadata, "_normalised_text", broken)
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "ROBOTS_NORMALISE": True}
         with caplog.at_level(logging.ERROR, logger="seo_suite"):
             assert SeoMetadata.partial(robots="noindex").finalize().robots is None
         assert "could not be read" in caplog.text
