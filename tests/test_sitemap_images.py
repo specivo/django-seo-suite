@@ -336,8 +336,14 @@ class TestDefaultImageFields:
     def test_cover_file_listed_and_empty_file_skipped(self):
         Gallery.objects.create(slug="with", cover="covers/a.jpg")
         Gallery.objects.create(slug="without", cover="")
-        sitemap = _sitemap(lambda: Gallery.objects.order_by("pk"))
+        sitemap = _sitemap(lambda: Gallery.objects.order_by("pk"), image_fields=("cover",))
         assert _image_locs(sitemap) == [["https://example.com/media/covers/a.jpg"], []]
+
+    def test_no_image_fields_by_default(self):
+        # Images are opt-in: a ``cover`` field is not listed until image_fields names it.
+        Gallery.objects.create(slug="with", cover="covers/a.jpg")
+        assert SeoSitemap.image_fields == ()
+        assert _image_locs(_sitemap(lambda: Gallery.objects.all())) == [[]]
 
     def test_missing_attribute_is_ignored(self):
         Article.objects.create(title="A", slug="a")
@@ -392,7 +398,7 @@ class TestEscaping:
 
     def test_hostile_file_name(self):
         Gallery.objects.create(slug="g", cover='covers/"><b>&x.jpg')
-        root = _parse(_render(_sitemap(lambda: Gallery.objects.all())))
+        root = _parse(_render(_sitemap(lambda: Gallery.objects.all(), image_fields=("cover",))))
         assert (
             root.find("s:url/image:image/image:loc", _NS).text
             == "https://example.com/media/covers/%22%3E%3Cb%3E%26x.jpg"
@@ -538,6 +544,8 @@ class TestBuild:
 
 
 class GallerySitemap(SeoSitemap):
+    image_fields = ("cover",)
+
     def items(self):
         return Gallery.objects.all()
 

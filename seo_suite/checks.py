@@ -46,6 +46,12 @@ ID                        Level    Condition
 ``seo_suite.W047``        Warning  ``SITEMAP_HIDDEN["public_index"]`` is ``False`` while some sections are public
 ``seo_suite.W048``        Warning  a hidden section's file is outside the folder of the hidden index
 ``seo_suite.W049``        Warning  the ``SITEMAP_HIDDEN`` ``secret_path_env`` variable is not set
+``seo_suite.W023``        Warning  ``NOT_FOUND_LOG`` is on but ``seo_suite.contrib.redirects`` is not installed
+``seo_suite.E048``        Error    ``SITEMAP_PAGE_SIZE`` is not ``None`` or a whole number from 1 to 50,000
+``seo_suite.E043``        Error    ``INDEXNOW["KEY"]`` is not 8-128 characters of ``A-Z a-z 0-9 -``
+``seo_suite.E044``        Error    ``INDEXNOW`` is malformed (endpoint, key location, timeout, ...)
+``seo_suite.W043``        Warning  an IndexNow key is set but no host can be built for the URLs
+``seo_suite.W044``        Warning  an IndexNow key is set but the key file is not served at ``/<KEY>.txt``
 ========================  =======  ===========================================================
 """
 
@@ -687,13 +693,17 @@ def check_verification(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
 # --- purging tables that grow (E010, E011, W010, W011): seo_suite/maintenance_checks.py ---
 from .maintenance_checks import check_purge_settings, check_purge_targets  # noqa: E402
 
-# --- sitemaps (E040, E041, E042, W040): seo_suite/sitemaps/checks.py ---
+# --- sitemaps (E040, E041, E042, E048, W040): seo_suite/sitemaps/checks.py ---
 # isort: split
 from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E402
 
 # --- hidden sitemaps (E046, E047, W046, W047, W048, W049): seo_suite/sitemaps/checks.py ---
 # isort: split
 from .sitemaps.checks import check_hidden_robots, check_hidden_sitemaps  # noqa: E402
+
+# --- IndexNow (E043, E044, W043, W044): seo_suite/indexnow/checks.py ---
+# isort: split
+from .indexnow.checks import check_indexnow_config, check_indexnow_settings  # noqa: E402
 
 ALL_CHECKS = (
     check_resolver_class,
@@ -725,7 +735,29 @@ ALL_CHECKS = (
     # hidden sitemaps
     check_hidden_sitemaps,
     check_hidden_robots,
+    # IndexNow
+    check_indexnow_settings,
+    check_indexnow_config,
 )
+
+
+# --- 404 log (its other checks live in seo_suite.contrib.redirects.checks) ---
+def check_not_found_log_app(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W023: the 404 log is switched on but the app that holds it is missing, so nothing is logged."""
+    from django.apps import apps
+
+    if _raw("NOT_FOUND_LOG") is not True or apps.is_installed("seo_suite.contrib.redirects"):
+        return []
+    return [
+        checks.Warning(
+            "SEO_SUITE['NOT_FOUND_LOG'] is on, but seo_suite.contrib.redirects is not installed, so no 404 is logged.",
+            hint="Add 'seo_suite.contrib.redirects' to INSTALLED_APPS and its middleware to MIDDLEWARE, then migrate.",
+            id="seo_suite.W023",
+        )
+    ]
+
+
+ALL_CHECKS += (check_not_found_log_app,)
 
 #: Checks that run only under ``manage.py check --deploy``.
 DEPLOY_CHECKS = (check_indexing_guard_deploy,)

@@ -8,8 +8,8 @@ Public names (SemVer):
   (``seo_suite.sitemaps.discovery``): which sections the project serves, from
   ``SEO_SUITE["SITEMAPS"]`` (``sitemap_sections`` also lists unusable entries with the reason).
 * ``SeoSitemap`` hooks and attributes: ``include_item``, ``get_seo_site_id``, ``limit``,
-  ``lastmod_field`` (``AUTO``), ``exclude_noindex``, ``exclude_cross_host_canonical``,
-  ``cache_models``. Methods and attributes starting with ``_seo`` are internal.
+  ``lastmod_field`` (``AUTO``), ``lastmod_cleanup``, ``location_cleanup``, ``exclude_noindex``,
+  ``exclude_cross_host_canonical``, ``cache_models``. Methods and attributes starting with ``_seo`` are internal.
 * ``seo_suite.sitemaps.urls``: ``/sitemap.xml`` (index) and ``/sitemap-<section>.xml``.
 * Images (``seo_suite.sitemaps.entries``): ``SeoSitemap.images(item)``, ``image_fields``,
   ``entry_prefetch_related``, ``prefetch_entries(items)``, ``is_stable_image_url(url)``,

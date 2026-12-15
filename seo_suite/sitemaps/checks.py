@@ -1,4 +1,4 @@
-"""System checks for sitemaps: ``E040``, ``E041``, ``E042``, ``W040``.
+"""System checks for sitemaps: ``E040``, ``E041``, ``E042``, ``E048``, ``W040``.
 
 Hidden sitemaps: ``E046``, ``E047``, ``W046``, ``W047``, ``W048``, ``W049``.
 
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import unquote
 
 from django.core import checks
 
@@ -58,11 +57,21 @@ def _bad_sitemap_settings() -> list[tuple[str, str]]:
     ttl = _raw("SITEMAP_CACHE_TTL")
     if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl < 0:
         problems.append(("seo_suite.E042", f"SEO_SUITE['SITEMAP_CACHE_TTL'] = {ttl!r} must be seconds, 0 or more"))
+    size = _raw("SITEMAP_PAGE_SIZE")
+    if size is not None and not valid_page_size(size):
+        problem = f"SEO_SUITE['SITEMAP_PAGE_SIZE'] = {size!r} must be None or a whole number from 1 to 50,000"
+        problems.append(("seo_suite.E048", problem))
     return problems
 
 
+def valid_page_size(value) -> bool:
+    """Whether ``SITEMAP_PAGE_SIZE`` is a usable page size (the protocol allows 50,000 URLs per file)."""
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 50_000
+
+
 def check_sitemap_settings(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
-    """E041 / E042 / W040: ``SITEMAP_EXCLUDE`` and ``SITEMAP_CACHE_TTL`` types; exclusion entries that cannot match."""
+    """E041 / E042 / E048 / W040: ``SITEMAP_EXCLUDE``, ``SITEMAP_CACHE_TTL`` and ``SITEMAP_PAGE_SIZE``
+    values; exclusion entries that cannot match."""
     messages: list[checks.CheckMessage] = [
         checks.Error(problem + ".", hint="A wrong value is ignored at runtime.", id=check_id)
         for check_id, problem in _bad_sitemap_settings()
@@ -221,7 +230,7 @@ def _outside_index_folder(config) -> list[checks.CheckMessage]:
 
 def check_hidden_robots(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
     """E047: no ``ROBOTS_SITEMAP_URLS`` entry may point at a hidden sitemap."""
-    from .hidden import hidden_sitemaps, mentions_hidden
+    from .hidden import hidden_sitemaps, reveals_hidden
 
     config = hidden_sitemaps()
     entries = _raw("ROBOTS_SITEMAP_URLS")
@@ -234,5 +243,5 @@ def check_hidden_robots(app_configs=None, **kwargs) -> list[checks.CheckMessage]
             id="seo_suite.E047",
         )
         for number, entry in enumerate(entries, start=1)
-        if isinstance(entry, str) and mentions_hidden(unquote(entry), config)
+        if isinstance(entry, str) and reveals_hidden(entry, config)
     ]

@@ -424,3 +424,50 @@ def mentions_hidden(text: str, config: HiddenSitemaps | None = None) -> bool:
         return False
     needles = ([config.prefix] if config.prefix else []) + [target.path for target in config.targets()]
     return any(re.search("/" + re.escape(needle) + r"(?![A-Za-z0-9._~-])", text) for needle in needles)
+
+
+#: Rounds of percent-decoding :func:`reveals_hidden` applies (``%252F`` is two).
+DECODE_ROUNDS = 5
+
+
+def decoded_forms(text: str, rounds: int = DECODE_ROUNDS) -> list[str]:
+    """``text`` and every form of it percent-decoding produces (``%xx`` and ``+``), until it stops changing."""
+    from urllib.parse import unquote, unquote_plus
+
+    forms = [text]
+    current = text
+    for _ in range(rounds):
+        decoded = unquote(current)
+        plus = unquote_plus(current)
+        forms.extend(value for value in (decoded, plus) if value not in forms)
+        if decoded == current and plus == current:
+            break
+        current = plus
+    return forms
+
+
+_NAME_BEFORE = r"(?<![A-Za-z0-9._~-])"
+_NAME_AFTER = r"(?![A-Za-z0-9._~-])"
+
+
+def reveals_hidden(text: str, config: HiddenSitemaps | None = None, *, anywhere: bool = False) -> bool:
+    """Whether ``text`` would disclose a hidden sitemap, in any decoded form, ignoring case.
+
+    Stricter than :func:`mentions_hidden`, for text that leaves the site: every
+    percent-decoded form (``%xx``, ``+``, repeated) of the path, query and fragment,
+    with or without a ``/`` before the name. By default a name must stand alone
+    (``/<secret>x/`` is another name: the robots.txt form and check ``E047``);
+    ``anywhere=True`` (IndexNow) refuses the secret folder inside any text.
+    """
+    config = hidden_sitemaps() if config is None else config
+    if not config.configured or not isinstance(text, str):
+        return False
+    patterns = []
+    if config.prefix:
+        prefix = re.escape(config.prefix)
+        patterns.append(prefix if anywhere else _NAME_BEFORE + prefix + _NAME_AFTER)
+    patterns += [_NAME_BEFORE + re.escape(target.path) + _NAME_AFTER for target in config.targets()]
+    if not patterns:
+        return False
+    pattern = re.compile("|".join(patterns), re.IGNORECASE)
+    return any(pattern.search(form) for form in decoded_forms(text))
