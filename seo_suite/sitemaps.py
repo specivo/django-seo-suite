@@ -58,6 +58,7 @@ class SeoSitemap(Sitemap):
 
     _seo_resolved: dict | None = None
     _seo_domain: str | None = None
+    _seo_site_id: int | None = None
 
     # -- Django hooks ---------------------------------------------------------
     def get_urls(self, page=1, site=None, protocol=None):
@@ -65,11 +66,27 @@ class SeoSitemap(Sitemap):
         # ``location`` share this dict, keyed by item and language.
         self._seo_resolved = {}
         self._seo_domain = self.get_domain(site)
+        self._seo_site_id = self.get_seo_site_id(site)
         try:
             return super().get_urls(page=page, site=site, protocol=protocol)
         finally:
             self._seo_resolved = None
             self._seo_domain = None
+            self._seo_site_id = None
+
+    def get_seo_site_id(self, site):
+        """The site id the items are resolved for, from the ``site`` Django passes to ``get_urls``.
+
+        A ``django.contrib.sites`` ``Site`` gives its ``id``. Without one (a ``RequestSite``,
+        or no site at all) this falls back to ``get_current_site_id(None)``. Override it when
+        ``SEO_SUITE["SITE_ID_RESOLVER"]`` numbers sites differently from ``django.contrib.sites``.
+        """
+        site_id = getattr(site, "id", None)
+        if isinstance(site_id, int) and not isinstance(site_id, bool):
+            return site_id
+        from .sites import get_current_site_id
+
+        return get_current_site_id(None)
 
     def _items(self):
         items = super()._items()
@@ -125,7 +142,8 @@ class SeoSitemap(Sitemap):
             # reused by another object during the call.
             if hit is not None and (key[0][0] != "id" or hit[0] is item):
                 return hit[1]
-        metadata = self._seo_compute(item, language)
+        site_id = self._seo_site_id if cache is not None else self.get_seo_site_id(None)
+        metadata = self._seo_compute(item, language, site_id)
         if cache is not None:
             cache[key] = (item, metadata)
         return metadata
@@ -139,10 +157,9 @@ class SeoSitemap(Sitemap):
         return ("id", id(item))
 
     @staticmethod
-    def _seo_compute(item, language):
+    def _seo_compute(item, language, site_id):
         from .providers import Context
         from .resolver import get_resolver
-        from .sites import get_current_site_id
 
         path = None
         if hasattr(item, "get_absolute_url"):
@@ -153,7 +170,7 @@ class SeoSitemap(Sitemap):
         context = Context(
             object=item,
             path=path,
-            site_id=get_current_site_id(None),
+            site_id=site_id,
             language=language,
             extra={"skip_schema": True},
         )

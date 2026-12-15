@@ -180,6 +180,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   profile that reads a related object no longer costs one query per item. A
   canonical on another domain than the sitemap's falls back to the item's
   default location instead of being moved onto the sitemap's domain.
+  Items are resolved for the site Django's sitemap view passes in, so on a
+  multi-site project each site's sitemap follows that site's rules; override
+  `SeoSitemap.get_seo_site_id(site)` when `SITE_ID_RESOLVER` numbers sites
+  differently from `django.contrib.sites`.
 
 ### Security
 - The `robots.txt` admin action "Roll back to the selected version" now
