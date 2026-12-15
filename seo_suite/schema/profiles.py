@@ -1,4 +1,4 @@
-"""The free JSON-LD schema-profile library.
+"""The built-in JSON-LD schema-profile library.
 
 Profiles registered here are available to every project out of the box::
 
