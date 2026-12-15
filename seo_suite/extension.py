@@ -43,6 +43,9 @@ from .cache import (  # noqa: E402
     invalidate_paths,
     paths_generation,
 )
+
+# --- purging tables that grow ---
+from .maintenance import PurgeResult, PurgeTarget, delete_in_batches, purge_registry  # noqa: E402
 from .metadata import UNSET, FinalizedSeoMetadata, HreflangAlt, SeoMetadata  # noqa: E402
 from .providers import (  # noqa: E402
     PRECEDENCE_GLOBAL,
@@ -83,6 +86,7 @@ from .decorators import robots_tag, set_robots_header  # noqa: E402
 from .verification import verification_tags  # noqa: E402
 
 if TYPE_CHECKING:  # static view of the lazy names below
+    from .admin_actions import PurgeActionsMixin
     from .contrib.base import AbstractSeoColumns
     from .contrib.seoobject.abstract import AbstractSeoObject
     from .contrib.seopath.abstract import AbstractSeoPath
@@ -94,6 +98,8 @@ _LAZY = {
     "AbstractSeoColumns": ("seo_suite.contrib.base", "AbstractSeoColumns"),
     "AbstractSeoPath": ("seo_suite.contrib.seopath.abstract", "AbstractSeoPath"),
     "AbstractSeoObject": ("seo_suite.contrib.seoobject.abstract", "AbstractSeoObject"),
+    # admin mixin: imports django.contrib.admin, so only after setup
+    "PurgeActionsMixin": ("seo_suite.admin_actions", "PurgeActionsMixin"),
 }
 
 __all__ = [
@@ -154,6 +160,12 @@ __all__ = [
     "set_robots_header",
     # site-verification meta tags
     "verification_tags",
+    # purging tables that grow
+    "delete_in_batches",
+    "PurgeResult",
+    "PurgeTarget",
+    "purge_registry",
+    "PurgeActionsMixin",
 ]
 
 

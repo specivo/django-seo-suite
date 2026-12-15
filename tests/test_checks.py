@@ -312,3 +312,105 @@ def _custom_robots_tag_middleware():
 
 
 CustomRobotsTagMiddleware = _custom_robots_tag_middleware()
+
+
+# --- purging tables that grow (E010, E011, W010) ---
+
+
+class TestPurgeSettings:
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {"PURGE_BATCH_SIZE": 0},
+            {"PURGE_BATCH_SIZE": "500"},
+            {"PURGE_BATCH_SIZE": True},
+            {"PURGE_SLEEP": -0.1},
+            {"PURGE_SLEEP": "0.1"},
+            {"PURGE_ADMIN_MAX_SECONDS": 0},
+            {"PURGE_ADMIN_MAX_SECONDS": None},
+        ],
+    )
+    def test_bad_values(self, settings):
+        with override_settings(SEO_SUITE=settings):
+            messages = seo_checks.check_purge_settings()
+        assert _ids(messages) == ["seo_suite.E010"]
+        assert next(iter(settings)) in messages[0].msg
+
+    @pytest.mark.parametrize(
+        "settings",
+        [{}, {"PURGE_BATCH_SIZE": 2000, "PURGE_SLEEP": 0, "PURGE_ADMIN_MAX_SECONDS": 2.5}, {"PURGE_SLEEP": None}],
+    )
+    def test_good_values(self, settings):
+        with override_settings(SEO_SUITE=settings):
+            assert seo_checks.check_purge_settings() == []
+
+
+class TestPurgeTargets:
+    @pytest.fixture
+    def register(self):
+        from seo_suite.maintenance import PurgeTarget, purge_registry
+
+        def register(**kwargs):
+            from tests.testapp.models import PerfRecord
+
+            return purge_registry.register(PurgeTarget("log", PerfRecord, **kwargs))
+
+        return register
+
+    def test_no_targets_no_messages(self):
+        assert seo_checks.check_purge_targets() == []
+
+    @pytest.mark.parametrize("kwargs", [{"retention": 30}, {"row_cap": 50_000}, {"retention": 7, "row_cap": 10}])
+    def test_bounded_target(self, register, kwargs):
+        register(age_field="last_seen", **kwargs)
+        assert seo_checks.check_purge_targets() == []
+
+    @pytest.mark.parametrize("kwargs", [{}, {"retention": 0}, {"retention": "UNSET_KEY", "row_cap": None}])
+    def test_unbounded_target_warns(self, register, kwargs):
+        register(age_field="last_seen", **kwargs)
+        messages = seo_checks.check_purge_targets()
+        assert _ids(messages) == ["seo_suite.W010"]
+        assert "'log'" in messages[0].msg
+
+    def test_retention_from_a_setting(self, register):
+        register(age_field="last_seen", retention="LOG_DAYS")
+        with override_settings(SEO_SUITE={"LOG_DAYS": "30"}):
+            assert _ids(seo_checks.check_purge_targets()) == ["seo_suite.E011"]
+        with override_settings(SEO_SUITE={"LOG_DAYS": 30}):
+            assert seo_checks.check_purge_targets() == []
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"age_field": "last_seen", "retention": -1},
+            {"age_field": "last_seen", "row_cap": 2.5},
+            {"age_field": "path", "retention": 3},
+            {"age_field": "missing", "retention": 3},
+            {"age_field": "last_seen", "retention": lambda: 1 / 0},
+        ],
+    )
+    def test_unusable_target_is_an_error(self, register, kwargs):
+        register(**kwargs)
+        assert _ids(seo_checks.check_purge_targets()) == ["seo_suite.E011"]
+
+    def test_reported_through_run_checks(self, register):
+        register()
+        assert "seo_suite.W010" in _ids(_run())
+
+
+class TestPurgeAgeFieldIndex:
+    def test_unindexed_age_field_warns(self):
+        from seo_suite.maintenance import PurgeTarget, purge_registry
+        from tests.testapp.models import PerfRecord
+
+        purge_registry.register(PurgeTarget("log", PerfRecord, age_field="first_seen", retention=30))
+        messages = seo_checks.check_purge_targets()
+        assert _ids(messages) == ["seo_suite.W011"]
+        assert "first_seen" in messages[0].msg
+
+    def test_indexed_age_field(self):
+        from seo_suite.maintenance import PurgeTarget, purge_registry
+        from tests.testapp.models import PurgeEvent
+
+        purge_registry.register(PurgeTarget("events", PurgeEvent, age_field="day", row_cap=10))
+        assert seo_checks.check_purge_targets() == []

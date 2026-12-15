@@ -32,6 +32,10 @@ ID                        Level    Condition
 ``seo_suite.E033``        Error    the AI crawler data file shipped with the package cannot be loaded
 ``seo_suite.I030``        Info     the AI crawler data file was reviewed more than a year ago
 ``seo_suite.E034``        Error    a ``VERIFICATION`` entry is malformed (provider key, value, ``other`` name, shape)
+``seo_suite.E010``        Error    ``PURGE_BATCH_SIZE`` / ``PURGE_SLEEP`` / ``PURGE_ADMIN_MAX_SECONDS`` out of range
+``seo_suite.E011``        Error    a purge target's retention, row cap or age field is not usable
+``seo_suite.W010``        Warning  a purge target has neither a retention period nor a row cap
+``seo_suite.W011``        Warning  a purge target's age field has no index of its own
 ========================  =======  ===========================================================
 """
 
@@ -670,6 +674,9 @@ def check_verification(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
     ]
 
 
+# --- purging tables that grow (E010, E011, W010, W011): seo_suite/maintenance_checks.py ---
+from .maintenance_checks import check_purge_settings, check_purge_targets  # noqa: E402
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -691,6 +698,9 @@ ALL_CHECKS = (
     check_ai_crawler_data,
     # site-verification meta tags
     check_verification,
+    # purging tables that grow
+    check_purge_settings,
+    check_purge_targets,
 )
 
 #: Checks that run only under ``manage.py check --deploy``.
