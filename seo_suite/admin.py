@@ -110,6 +110,18 @@ class RobotsTxtAdmin(AiCrawlerPresetsMixin, IndexingGuardNoticeMixin, admin.Mode
             return False
         return True
 
+    def get_urls(self):
+        """Adds the read-only "Explain a sitemap URL" page (``admin:seo_suite_sitemap_explain``)."""
+        from django.urls import path
+
+        from .sitemaps.admin_explain import sitemap_explain_view
+
+        def explain_view(request):
+            return sitemap_explain_view(self, request)
+
+        explain = path("sitemap-explain/", self.admin_site.admin_view(explain_view), name="seo_suite_sitemap_explain")
+        return [explain, *super().get_urls()]
+
     @staticmethod
     def _scope(obj) -> str:
         if obj.site_id is not None:

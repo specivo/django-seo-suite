@@ -333,6 +333,26 @@ class SeoSitemap(Sitemap):
         finally:
             _RUN.reset(token)
 
+    def _seo_inspect(self, items: list, site, protocol=None, *, with_urls: bool = True):
+        """``(entries, urls)`` for ``items``: every candidate with its :class:`Exclusion`, and the
+        URL dicts of the kept ones (``[]`` without ``with_urls``). Used by the explain tools.
+
+        The same rules as a page; ``items`` are not checked against ``items()``.
+        ``None`` while the indexing guard is on for the sitemap's domain.
+        """
+        domain = self.get_domain(site)
+        if indexing_blocked(host=domain):
+            return None
+        token = _RUN.set(_Run(self, domain, self.get_seo_site_id(site)))
+        try:
+            entries = self._seo_entries(list(items))
+            if not with_urls:
+                return entries, []
+            kept = [entry for entry in entries if entry.excluded is None]
+            return entries, self._seo_urls(kept, self.get_protocol(protocol or "https"), domain)
+        finally:
+            _RUN.reset(token)
+
     def _seo_run(self) -> _Run | None:
         run = _RUN.get()
         return run if run is not None and run.sitemap is self else None

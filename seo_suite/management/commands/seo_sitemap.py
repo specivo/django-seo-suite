@@ -5,6 +5,10 @@
     manage.py seo_sitemap build --output DIR [--base-url URL] [--section NAME ...]
                                 [--max-seconds N] [--gzip] [--dry-run] [--hidden]
     manage.py seo_sitemap secret [--length N]
+    manage.py seo_sitemap explain URL-OR-PATH [--site ID] [--language xx] [--section NAME ...]
+                                  [--max-seconds N] [--limit N] [--json] [--show-hidden]
+    manage.py seo_sitemap coverage [--site ID] [--section NAME ...] [--max-seconds N] [--limit N]
+                                   [--format text|json|jsonl] [--examples N] [--show-hidden]
 
 ``build`` writes the index and the page files of ``SEO_SUITE["SITEMAPS"]`` into
 ``DIR`` (see ``seo_suite.sitemaps.build``). ``--base-url`` is the URL ``DIR`` is
@@ -14,9 +18,19 @@ into a directory the site serves under the secret folder; ``--base-url`` (the
 secret URL) is then required and the output directory is not printed.
 ``secret`` prints a random folder name for ``SITEMAP_HIDDEN["secret_path"]``.
 
+``explain`` says why one URL is in or out of the sitemap: the section that
+holds its item, one verdict per sitemap rule in the order they run, and the
+``<loc>``, ``lastmod``, images and page it would get (``seo_suite.sitemaps.explain``).
+A full URL is cut to its path; an unknown host is an error; nothing is fetched.
+``coverage`` counts every section's URLs by status (listed, or the rule that left
+them out) with example paths; ``--format jsonl`` streams one line per URL.
+Both are read-only (a write by the project's sitemap code stops them with exit
+code 1) and list hidden sections, or print their paths, only with ``--show-hidden``.
+
 Exit codes: 0 done; 1 failed (a configuration or usage error, or a section or
-page that could not be written); 2 stopped by ``--max-seconds`` with files left
-(the next run writes the oldest first; cron can ignore 2). Two overlapping runs
+page that could not be written; for ``explain`` a bad URL, host, site or
+language); 2 stopped by ``--max-seconds`` (or ``--limit``) with work left (for
+``build`` the next run writes the oldest files first; cron can ignore 2). Two overlapping runs
 are harmless: every file is replaced atomically. ``call_command`` callers read
 the code from the command instance's ``exit_code``. Progress goes to stderr,
 the result to stdout; ``--verbosity 0`` prints nothing.
@@ -31,10 +45,15 @@ from django.core.management.base import BaseCommand, CommandParser
 
 from ...sitemaps.build import BuildError, BuildOptions, SitemapBuilder, default_base_url
 from ...sitemaps.hidden import DEFAULT_SECRET_LENGTH, SECRET_LENGTH_RANGE, generate_secret_path
-
-EXIT_DONE = 0
-EXIT_FAILED = 1
-EXIT_WORK_LEFT = 2
+from ._sitemap_explain import (
+    EXIT_DONE,
+    EXIT_FAILED,
+    EXIT_WORK_LEFT,
+    add_coverage_arguments,
+    add_explain_arguments,
+    run_coverage,
+    run_explain,
+)
 
 
 class _ExitOneParser(CommandParser):
@@ -111,6 +130,15 @@ class Command(BaseCommand):
         secret.add_argument(
             "--length", type=_length, default=DEFAULT_SECRET_LENGTH, help="Characters, 16 to 128 (default 24)."
         )
+        # --- explain and coverage (read-only) ---
+        add_explain_arguments(
+            subcommands.add_parser("explain", help="Explain why one URL is in or out of the sitemap (read-only)."),
+            _seconds,
+        )
+        add_coverage_arguments(
+            subcommands.add_parser("coverage", help="Count every section's URLs by status, with examples (read-only)."),
+            _seconds,
+        )
 
     def run_from_argv(self, argv):
         super().run_from_argv(argv)
@@ -124,6 +152,10 @@ class Command(BaseCommand):
             self.exit_code = self._build(options)
         elif options["action"] == "secret":
             self.stdout.write(generate_secret_path(options["length"]))
+        elif options["action"] == "explain":
+            self.exit_code = run_explain(self, options)
+        elif options["action"] == "coverage":
+            self.exit_code = run_coverage(self, options)
 
     def _say(self, message: str, *, level: int = 1, err: bool = False) -> None:
         if self.verbosity >= level:
