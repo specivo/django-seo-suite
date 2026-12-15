@@ -40,6 +40,14 @@ class SeoObject(AbstractSeoObject):
             models.UniqueConstraint(
                 fields=["content_type", "object_id", "site_id", "language"],
                 name="seoobject_unique_object_site_lang",
-            )
+            ),
+            # NULLs are distinct in SQL, so the constraint above never fires for
+            # all-sites rules. MySQL/MariaDB have no partial indexes (check
+            # models.W036): there only full_clean() (the admin form) enforces it.
+            models.UniqueConstraint(
+                fields=["content_type", "object_id", "language"],
+                condition=models.Q(site_id__isnull=True),
+                name="seoobject_unique_object_lang_all_sites",
+            ),
         ]
         indexes = [models.Index(fields=["content_type", "object_id"])]

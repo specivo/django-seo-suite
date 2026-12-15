@@ -42,14 +42,6 @@ class Context:
             self.path = getattr(self.request, "path", None)
 
 
-@dataclass
-class ProviderResult:
-    """A provider's output: the metadata plus resolution hints."""
-
-    metadata: SeoMetadata | None
-    cacheable: bool = True
-
-
 class Provider(ABC):
     """Base class for registry-registered providers.
 
@@ -58,6 +50,11 @@ class Provider(ABC):
     """
 
     priority: int = PRECEDENCE_GLOBAL
+    #: Set to ``False`` when the provider's output depends on something the
+    #: resolution cache key does not capture (the user, a cookie, the time of
+    #: day, an external API). While any registered provider is not cacheable,
+    #: the resolver skips the resolution cache entirely: nothing is read from
+    #: it and nothing is written to it.
     cacheable: bool = True
 
     @abstractmethod

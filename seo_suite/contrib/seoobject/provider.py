@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from django.db.models import Q
 
-from ...conf import get_settings
+from ...cache import is_allowlisted
 from ...providers import PRECEDENCE_OBJECT, Context, Provider
+from ..base import rule_specificity
 
 
 class ObjectProvider(Provider):
@@ -21,8 +22,13 @@ class ObjectProvider(Provider):
             return None
 
         label = f"{meta.app_label}.{meta.model_name}"
-        if not self._is_allowlisted(label):
+        if not is_allowlisted(label):
             return None  # no ContentType query for non-allowlisted models
+
+        # ``object_id`` is a PositiveIntegerField: a UUID or string key can never
+        # match a row, and filtering with it would raise on every request.
+        if not isinstance(pk, int) or isinstance(pk, bool):
+            return None
 
         from django.contrib.contenttypes.models import ContentType
 
@@ -36,19 +42,5 @@ class ObjectProvider(Provider):
         candidates = list(qs)
         if not candidates:
             return None
-        best = max(candidates, key=lambda row: self._specificity(row, context.site_id, lang))
+        best = max(candidates, key=lambda row: rule_specificity(row, context.site_id, lang))
         return best.to_metadata()
-
-    @staticmethod
-    def _is_allowlisted(label: str) -> bool:
-        allow = get_settings()["OBJECT_MODELS"] or []
-        return label in {item.lower() for item in allow}
-
-    @staticmethod
-    def _specificity(row, site_id, lang) -> int:
-        score = 0
-        if row.site_id is not None and row.site_id == site_id:
-            score += 2
-        if row.language and row.language == lang:
-            score += 1
-        return score

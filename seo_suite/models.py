@@ -8,7 +8,7 @@ deliberately standalone — it does not go through the SEO metadata resolver.
 
 from __future__ import annotations
 
-from django.db import models, transaction
+from django.db import connections, models, router, transaction
 from django.utils import timezone
 
 from .conf import get_settings
@@ -68,13 +68,23 @@ class RobotsTxt(models.Model):
 
     def save(self, *args, **kwargs):
         if self._state.adding and not kwargs.pop("_keep_version", False):
-            self.version = self._next_version(self.site_id)
+            using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+            if connections[using].in_atomic_block:
+                # Serialise concurrent adds for one scope, so two of them cannot
+                # read the same maximum. Outside a transaction a lock would be
+                # released at once (and select_for_update refuses to run).
+                self._lock_scope(self.site_id, using)
+            self.version = self._next_version(self.site_id, using)
         # Keep the uniqueness marker in lock-step with is_active/site_id. A second
         # active row for the same scope now raises IntegrityError instead of
         # silently creating a duplicate, even when activate() is bypassed.
         self.active_marker = self._active_marker_value()
         update_fields = kwargs.get("update_fields")
-        if update_fields is not None and "is_active" in update_fields and "active_marker" not in update_fields:
+        if (
+            update_fields is not None
+            and ("is_active" in update_fields or "site_id" in update_fields)
+            and "active_marker" not in update_fields
+        ):
             kwargs["update_fields"] = list(update_fields) + ["active_marker"]
         super().save(*args, **kwargs)
 
@@ -84,27 +94,41 @@ class RobotsTxt(models.Model):
         return "global" if self.site_id is None else f"site:{self.site_id}"
 
     @classmethod
-    def _next_version(cls, site_id) -> int:
-        current = cls.objects.filter(site_id=site_id).aggregate(m=models.Max("version"))["m"]
+    def _lock_scope(cls, site_id, using) -> None:
+        """Lock the scope's rows until the transaction ends (a no-op on SQLite)."""
+        list(cls.objects.using(using).select_for_update().filter(site_id=site_id).values_list("pk", flat=True))
+
+    @classmethod
+    def _next_version(cls, site_id, using=None) -> int:
+        qs = cls.objects.using(using) if using else cls.objects
+        current = qs.filter(site_id=site_id).aggregate(m=models.Max("version"))["m"]
         return (current or 0) + 1
 
-    @transaction.atomic
     def activate(self, username: str = "") -> None:
-        """Make this version the live one for its site; deactivate siblings."""
-        # Deactivate the current active sibling first (clearing its marker) so the
-        # unique constraint doesn't trip when this row becomes active.
-        (
-            type(self)
-            .objects.filter(site_id=self.site_id, is_active=True)
-            .exclude(pk=self.pk)
-            .update(is_active=False, active_marker=None)
-        )
-        self.is_active = True
-        self.activated_at = timezone.now()
-        if username and not self.created_by:
-            self.created_by = username
-        self.save(update_fields=["is_active", "activated_at", "created_by", "active_marker"])
-        invalidate_robots_cache(self.site_id)
+        """Make this version the live one for its site; deactivate siblings.
+
+        Raises ``IntegrityError`` when a concurrent activation for the same scope
+        won the race; the database constraint keeps one active version either way.
+        """
+        using = self._state.db or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            self._lock_scope(self.site_id, using)
+            # Deactivate the current active sibling first (clearing its marker) so the
+            # unique constraint doesn't trip when this row becomes active.
+            (
+                type(self)
+                .objects.using(using)
+                .filter(site_id=self.site_id, is_active=True)
+                .exclude(pk=self.pk)
+                .update(is_active=False, active_marker=None)
+            )
+            self.is_active = True
+            self.activated_at = timezone.now()
+            if username and not self.created_by:
+                self.created_by = username
+            self.save(using=using, update_fields=["is_active", "activated_at", "created_by", "active_marker"])
+            # Takes effect when the surrounding transaction commits.
+            invalidate_robots_cache(self.site_id, using=using)
 
     @classmethod
     def get_active(cls, site_id=None) -> RobotsTxt | None:
@@ -115,24 +139,50 @@ class RobotsTxt(models.Model):
             row = active.filter(site_id__isnull=True).first()
         return row
 
+    def render_body(self) -> str:
+        """The stored body (or the fallback when blank), without ``Sitemap:`` lines."""
+        if self.content.strip():
+            return _normalise(self.content)
+        return fallback_body()
+
     def render(self, request=None) -> str:
         """The served body: content (or fallback) plus any ``Sitemap:`` lines."""
-        settings = get_settings()
-        body = self.content if self.content.strip() else settings["ROBOTS_TXT_FALLBACK"]
-        lines = [body.rstrip("\n")]
-        for url in settings["ROBOTS_SITEMAP_URLS"] or []:
-            lines.append(f"Sitemap: {_absolute(url, request)}")
-        return "\n".join(lines) + "\n"
+        return compose(self.render_body(), sitemap_lines(request))
 
 
-def _absolute(url: str, request) -> str:
-    if url.startswith(("http://", "https://")) or request is None:
-        return url
-    return request.build_absolute_uri(url)
+def _normalise(body: str) -> str:
+    return body.rstrip("\n") + "\n"
 
 
-def invalidate_robots_cache(site_id) -> None:
-    """Drop the cached rendered robots.txt for a site (no-op if caching off)."""
+def fallback_body() -> str:
+    """``ROBOTS_TXT_FALLBACK``, served when no version is active (or content is blank)."""
+    return _normalise(get_settings()["ROBOTS_TXT_FALLBACK"])
+
+
+def sitemap_lines(request=None) -> list[str]:
+    """One ``Sitemap:`` line per ``ROBOTS_SITEMAP_URLS`` entry, built for ``request``.
+
+    Relative entries are made absolute like canonical URLs, so ``CANONICAL_DOMAIN``
+    and ``FORCE_HTTPS_CANONICAL`` apply. These lines depend on the request host, so
+    they are never part of the cached body.
+    """
+    urls = get_settings()["ROBOTS_SITEMAP_URLS"] or []
+    if not urls:
+        return []
+    from .canonical import make_canonicalizer
+    from .providers import Context
+
+    canonicalize = make_canonicalizer(Context(request=request))
+    return [f"Sitemap: {canonicalize(url)}" for url in urls]
+
+
+def compose(body: str, lines: list[str]) -> str:
+    """Join a body (as returned by :meth:`RobotsTxt.render_body`) and extra lines."""
+    return body + "".join(f"{line}\n" for line in lines)
+
+
+def invalidate_robots_cache(site_id, using=None) -> None:
+    """Expire the cached rendered robots.txt bodies once the transaction commits."""
     from .cache import invalidate_robots
 
-    invalidate_robots(site_id)
+    invalidate_robots(site_id, using=using)

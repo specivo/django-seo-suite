@@ -7,6 +7,21 @@ from django.db import models
 from ..metadata import SeoMetadata
 
 
+def rule_specificity(row, site_id, lang) -> int:
+    """How specific an override row is for the current site and language.
+
+    2 points for an exact site match, 1 for an exact language match; an
+    all-sites / all-languages row scores 0. The providers pick the row with the
+    highest score among the candidates their query returned.
+    """
+    score = 0
+    if row.site_id is not None and row.site_id == site_id:
+        score += 2
+    if row.language and row.language == lang:
+        score += 1
+    return score
+
+
 class AbstractSeoColumns(models.Model):
     """The editable metadata columns + ``to_metadata`` conversion."""
 

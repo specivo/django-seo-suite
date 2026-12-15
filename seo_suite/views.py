@@ -6,13 +6,17 @@ from django.http import HttpResponse
 from django.views import View
 
 from .cache import get_robots, set_robots
-from .conf import get_settings
-from .models import RobotsTxt
+from .models import RobotsTxt, compose, fallback_body, sitemap_lines
 from .sites import get_current_site_id
 
 
 class RobotsTxtView(View):
-    """Serve the active ``robots.txt`` for the current site as ``text/plain``."""
+    """Serve the active ``robots.txt`` for the current site as ``text/plain``.
+
+    Only the body (the active version's content, or ``ROBOTS_TXT_FALLBACK``) is
+    cached. ``Sitemap:`` lines are built for every request, because they carry the
+    request's host and several hosts can share one site id.
+    """
 
     def get(self, request, *args, **kwargs):
         site_id = get_current_site_id(request)
@@ -20,11 +24,7 @@ class RobotsTxtView(View):
         body = get_robots(site_id)
         if body is None:
             active = RobotsTxt.get_active(site_id)
-            if active is not None:
-                body = active.render(request)
-            else:
-                fallback = get_settings()["ROBOTS_TXT_FALLBACK"].rstrip("\n") + "\n"
-                body = fallback
+            body = active.render_body() if active is not None else fallback_body()
             set_robots(site_id, body)
 
-        return HttpResponse(body, content_type="text/plain")
+        return HttpResponse(compose(body, sitemap_lines(request)), content_type="text/plain")
