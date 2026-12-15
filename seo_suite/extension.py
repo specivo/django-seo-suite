@@ -70,6 +70,14 @@ from .guard import apply_indexing_guard, indexing_blocked  # noqa: E402
 # isort: split
 from .robots import RobotsDirectives, is_noindex  # noqa: E402
 
+# --- headless data ---
+# isort: split
+from .headless import SCHEMA_VERSION, SeoMetadataView, resolve_data, to_data  # noqa: E402
+
+# --- X-Robots-Tag header ---
+# isort: split
+from .decorators import robots_tag, set_robots_header  # noqa: E402
+
 # --- sitemaps ---
 # isort: split
 from .sitemaps import SitemapSection, get_sitemap_classes, get_sitemaps, sitemap_sections  # noqa: E402
@@ -136,6 +144,14 @@ __all__ = [
     # structured robots directives
     "RobotsDirectives",
     "is_noindex",
+    # headless data
+    "to_data",
+    "resolve_data",
+    "SCHEMA_VERSION",
+    "SeoMetadataView",
+    # X-Robots-Tag header
+    "robots_tag",
+    "set_robots_header",
     # sitemaps
     "SitemapSection",
     "get_sitemap_classes",
