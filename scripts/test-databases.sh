@@ -6,7 +6,8 @@
 # Targets (default: all of them, in this order):
 #   sqlitefile  SQLite in a temporary file, journal mode DELETE
 #   sqlitewal   SQLite in a temporary file, journal mode WAL
-#   postgres    an existing server: set SEO_SUITE_TEST_POSTGRES_URL, otherwise skipped
+#   postgres    an existing server: set SEO_SUITE_TEST_POSTGRES_URL. Without it the
+#               target is skipped, or fails when it was named on the command line.
 #   mysql       a throwaway MySQL container (docker), removed afterwards
 #   mariadb     a throwaway MariaDB container (docker), removed afterwards
 #
@@ -31,6 +32,8 @@
 # Containers are named djseo-test-mysql and djseo-test-mariadb, listen on
 # 127.0.0.1 only, keep their data in tmpfs and are removed when the target
 # finishes or the script is interrupted. One container runs at a time.
+# The script is not meant for two parallel runs: the container names and
+# ports are fixed (wrap it in the memory lock, which serialises runs).
 # Exit status: 0 when every target passed or was skipped, 1 otherwise.
 
 set -u
@@ -45,12 +48,14 @@ DB_NAME=seo_suite
 ALL_TARGETS="sqlitefile sqlitewal postgres mysql mariadb"
 
 targets=""
+postgres_required=0
 while [ $# -gt 0 ]; do
     case $1 in
         --) shift; break ;;
         all) targets="$targets $ALL_TARGETS" ;;
-        sqlitefile|sqlitewal|postgres|mysql|mariadb) targets="$targets $1" ;;
-        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+        postgres) targets="$targets $1"; postgres_required=1 ;;
+        sqlitefile|sqlitewal|mysql|mariadb) targets="$targets $1" ;;
+        -h|--help) sed -n '/^# Run the test suite/,/^# Exit status/p' "$0"; exit 0 ;;
         *) echo "unknown target: $1 (use: $ALL_TARGETS, all)" >&2; exit 2 ;;
     esac
     shift
@@ -70,7 +75,8 @@ cleanup() {
     rm -rf "$workdir"
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Run the suite (or the given command) once against $SEO_SUITE_TEST_DATABASE_URL.
 run_suite() {
@@ -86,17 +92,20 @@ run_suite() {
     return $suite_status
 }
 
-# start_container NAME IMAGE PORT ENV_PREFIX: start it and wait until it accepts logins.
+# start_container NAME IMAGE PORT ENV_PREFIX ADMIN: start it and wait until it accepts
+# TCP connections. ADMIN is the image's admin client (mysqladmin, mariadb-admin); it
+# pings over TCP from inside the container, so the entrypoint's temporary server
+# (no networking) does not count and the host needs no driver.
 start_container() {
+    # Known before docker run returns, so an interrupt during a pull still removes it.
+    container=$1
     docker rm -f "$1" >/dev/null 2>&1
     docker run -d --rm --name "$1" -p "127.0.0.1:$3:3306" \
         -e "$4_ROOT_PASSWORD=$DB_PASSWORD" -e "$4_DATABASE=$DB_NAME" \
         --tmpfs /var/lib/mysql:rw --memory 1g "$2" >/dev/null || return 1
-    container=$1
     echo "--- waiting for $1 ($2) on 127.0.0.1:$3"
     tries=0
-    until "$PYTHON" -c "import MySQLdb; MySQLdb.connect(host='127.0.0.1', port=$3, user='root', \
-password='$DB_PASSWORD', database='$DB_NAME').close()" 2>/dev/null; do
+    until docker exec "$1" "$5" ping -h 127.0.0.1 -uroot "-p$DB_PASSWORD" --silent >/dev/null 2>&1; do
         tries=$((tries + 1))
         if [ $tries -ge 90 ]; then
             echo "$1 did not accept connections within 3 minutes" >&2
@@ -128,15 +137,23 @@ run_target() {
     shift
     url=$(target_url "$target")
     if [ -z "$url" ]; then
-        echo "--- $target: skipped (set SEO_SUITE_TEST_POSTGRES_URL to a shared server)"
-        results="$results
+        echo "--- $target: no server (set SEO_SUITE_TEST_POSTGRES_URL to a shared server)"
+        if [ $postgres_required -eq 1 ]; then
+            results="$results
+$target FAILED (no SEO_SUITE_TEST_POSTGRES_URL)"
+            failed=1
+        else
+            results="$results
 $target skipped"
+        fi
         return
     fi
     status=0
     case $target in
-        mysql) start_container djseo-test-mysql "$MYSQL_IMAGE" "$MYSQL_PORT" MYSQL || status=1 ;;
-        mariadb) start_container djseo-test-mariadb "$MARIADB_IMAGE" "$MARIADB_PORT" MARIADB || status=1 ;;
+        mysql) start_container djseo-test-mysql "$MYSQL_IMAGE" "$MYSQL_PORT" MYSQL mysqladmin || status=1 ;;
+        mariadb)
+            start_container djseo-test-mariadb "$MARIADB_IMAGE" "$MARIADB_PORT" MARIADB mariadb-admin || status=1
+            ;;
     esac
     if [ $status -eq 0 ]; then
         export SEO_SUITE_TEST_DATABASE_URL="$url" SEO_SUITE_TEST_DB="$target"

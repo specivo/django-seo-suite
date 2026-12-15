@@ -27,21 +27,31 @@ def pytest_collection_modifyitems(config, items):
     # Every test in this directory is a perf test, so the default
     # ``-m "not perf"`` always deselects it, whether or not the module says so.
     for item in items:
-        if PERF_DIR in Path(item.fspath).resolve().parents:
+        if PERF_DIR in Path(item.path).resolve().parents:
             item.add_marker(pytest.mark.perf)
 
 
-def _test_database_ready(connection) -> bool:
-    """Whether pytest-django already created the test database for this session.
+def _pytest_django_sets_up_default(items) -> bool:
+    """Whether a selected test makes pytest-django create the test database.
 
-    Before setup the connection points at the configured database, which the
-    test URL leaves empty; after it, at the test database with every table.
+    The same rule pytest-django applies: a ``django_db`` marker, a database
+    fixture, or a Django ``TransactionTestCase`` (``TestCase`` included).
     """
-    return "testapp_probetick" in connection.introspection.table_names()
+    from django.test import TransactionTestCase
+
+    for item in items:
+        test_cls = getattr(item, "cls", None)
+        if test_cls is not None and issubclass(test_cls, TransactionTestCase):
+            return True
+        if item.get_closest_marker("django_db"):
+            return True
+        if {"db", "transactional_db", "live_server"} & set(getattr(item, "fixturenames", ())):
+            return True
+    return False
 
 
 @pytest.fixture(scope="session")
-def perf_test_database(django_db_setup, django_db_blocker):
+def perf_test_database(request, django_db_setup, django_db_blocker):
     """Create the test database when no non-perf test in the session asked for one.
 
     pytest-django sets up only the databases that tests marked ``django_db``
@@ -53,9 +63,9 @@ def perf_test_database(django_db_setup, django_db_blocker):
     connection = connections["default"]
     config = None
     with django_db_blocker.unblock():
-        if not (connection.vendor == "sqlite" and connection.is_in_memory_db()):
-            if not _test_database_ready(connection):
-                config = setup_databases(verbosity=0, interactive=False, aliases={"default"})
+        in_memory = connection.vendor == "sqlite" and connection.is_in_memory_db()
+        if not in_memory and not _pytest_django_sets_up_default(request.session.items):
+            config = setup_databases(verbosity=0, interactive=False, aliases={"default"}, serialized_aliases=set())
     yield
     if config is not None:
         with django_db_blocker.unblock():

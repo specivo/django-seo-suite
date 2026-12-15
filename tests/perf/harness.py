@@ -148,9 +148,12 @@ class ResponsivenessProbe:
         return self
 
     def __exit__(self, *exc_info) -> None:
+        from tests.testapp.models import ProbeTick
+
         self._stop.set()
         if self._thread is not None:
             self._thread.join()
+        ProbeTick.objects.using(self.using).filter(pk=self._pk).delete()
 
     def _run(self) -> None:
         next_at = time.perf_counter()
@@ -163,6 +166,9 @@ class ResponsivenessProbe:
                     next_at = time.perf_counter()
                 if self._stop.wait(max(delay, 0)):
                     break
+        except Exception as exc:
+            # Any failure shows in the result instead of silently ending the samples.
+            self.result.errors.append(f"probe thread died: {exc!r}")
         finally:
             connections[self.using].close()
 

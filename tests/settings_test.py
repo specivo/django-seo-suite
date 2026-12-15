@@ -66,6 +66,8 @@ SQLITE_JOURNAL_MODES = ("delete", "truncate", "persist", "wal")
 
 def _url_credentials(parts) -> dict:
     """Shared HOST/PORT/USER/PASSWORD/NAME keys of a server database URL."""
+    if parts.query:
+        raise ValueError(f"SEO_SUITE_TEST_DATABASE_URL: options are not supported here ({parts.query!r})")
     name = unquote(parts.path.lstrip("/"))
     if not name:
         raise ValueError("SEO_SUITE_TEST_DATABASE_URL: database name is missing")
@@ -97,6 +99,8 @@ def _mysql_database(parts) -> dict:
 
 def _sqlite_database(parts) -> dict:
     # sqlite:///relative/path and sqlite:////absolute/path, as dj-database-url.
+    if parts.netloc:
+        raise ValueError("SEO_SUITE_TEST_DATABASE_URL: a SQLite URL has no host (sqlite:///path)")
     path = unquote(parts.path[1:]) if parts.path.startswith("/") else ""
     if not path:
         raise ValueError("SEO_SUITE_TEST_DATABASE_URL: SQLite file path is missing (sqlite:///path)")

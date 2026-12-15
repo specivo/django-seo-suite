@@ -65,6 +65,8 @@ def test_sqlite_journal_mode_is_passed_to_the_connection_hook():
         "sqlite://",
         "sqlite:///seo.sqlite3?journal_mode=off",
         "sqlite:///seo.sqlite3?timeout=5",
+        "sqlite://host/seo.sqlite3",
+        "postgres://u:p@h:5432/db?sslmode=require",
     ],
 )
 def test_invalid_url_is_rejected(url):
