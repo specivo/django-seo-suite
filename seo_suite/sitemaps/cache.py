@@ -21,6 +21,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
+
+from django.utils import translation
 
 from ..cache import (
     _after_commit,
@@ -38,11 +41,11 @@ logger = logging.getLogger("seo_suite")
 
 
 def cache_ttl() -> int:
-    """``SITEMAP_CACHE_TTL`` in seconds; 0 for a value that is not a positive number (check ``E042``)."""
+    """``SITEMAP_CACHE_TTL`` in whole seconds (rounded up); 0 for a value that is not a positive number (``E042``)."""
     value = get_settings().get("SITEMAP_CACHE_TTL", 0)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         return 0
-    return int(value)
+    return math.ceil(value)
 
 
 def _generation_key() -> str:
@@ -54,27 +57,35 @@ def _digest(*parts) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
-def page_key(section: str, page, site_id, protocol: str, domain: str) -> str | None:
-    """Key of a rendered page (``section="_index"`` for the index), or ``None`` when the cache is down."""
-    from django.utils import translation
+def generations() -> str | None:
+    """The current generation counters, or ``None`` when the cache is down.
 
+    Read once before rendering, so a change during the render cannot store old
+    content under the new generation.
+    """
     try:
-        generations = f"g{_read_counter(_generation_key())}:p{paths_generation()}"
+        return f"g{_read_counter(_generation_key())}:p{paths_generation()}"
     except Exception:  # noqa: BLE001 - a down cache must not break the sitemap
         _log_cache_error("reading the sitemap generation")
         return None
-    digest = _digest(site_id, protocol, domain, translation.get_language())
-    return f"{_prefix()}:sitemap:{section}:{page}:{generations}:{digest}"
 
 
-def bounds_key(section: str, site_id, domain: str) -> str | None:
-    """Key of a section's page boundaries (written by the index, read by the pages)."""
-    try:
-        generations = f"g{_read_counter(_generation_key())}:p{paths_generation()}"
-    except Exception:  # noqa: BLE001
-        _log_cache_error("reading the sitemap generation")
+def page_key(section: str, page, scope: tuple, gens: str | None) -> str | None:
+    """Key of a rendered page (``section="_index"`` for the index); ``None`` without ``gens``.
+
+    ``scope`` is ``(site_id, protocol, domain)``; the active language is added.
+    """
+    if gens is None:
         return None
-    return f"{_prefix()}:sitemap-bounds:{section}:{generations}:{_digest(site_id, domain)}"
+    digest = _digest(*scope, translation.get_language())
+    return f"{_prefix()}:sitemap:{section}:{page}:{gens}:{digest}"
+
+
+def bounds_key(section: str, site_id, domain: str, gens: str | None) -> str | None:
+    """Key of a section's page boundaries (written by the index, read by the pages)."""
+    if gens is None:
+        return None
+    return f"{_prefix()}:sitemap-bounds:{section}:{gens}:{_digest(site_id, domain, translation.get_language())}"
 
 
 def get(key: str | None):

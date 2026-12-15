@@ -55,8 +55,8 @@ def index(request):
         return _response(render_index([]))
     site = get_current_site(request)
     site_id = get_current_site_id(request)
-    ttl = cache.cache_ttl()
-    key = cache.page_key(INDEX_SECTION, 1, site_id, request.scheme, site.domain) if ttl else None
+    gens = cache.generations() if cache.cache_ttl() else None
+    key = cache.page_key(INDEX_SECTION, 1, (site_id, request.scheme, site.domain), gens)
 
     def page_location(name, sitemap, number):
         protocol = sitemap.get_protocol(request.scheme)
@@ -64,8 +64,8 @@ def index(request):
         return location if number == 1 else f"{location}?p={number}"
 
     def keep_bounds(name, pages):
-        if ttl and pages.bounds is not None:
-            cache.put(cache.bounds_key(name, site_id, site.domain), pages.bounds)
+        if pages.bounds is not None:
+            cache.put(cache.bounds_key(name, site_id, site.domain, gens), pages.bounds)
 
     return _cached(key, lambda: render_index(index_entries(get_sitemaps(), page_location, keep_bounds)))
 
@@ -76,16 +76,16 @@ def sitemap(request, section):
     if section not in sitemaps:
         raise Http404(f"No sitemap section {section!r}")
     page = request.GET.get("p", "1")
-    if not (page.isascii() and page.isdigit()) or int(page) < 1:
+    if not (page.isascii() and page.isdigit()) or len(page) > 7 or int(page) < 1:
         raise Http404(f"No page {page!r}")
     page = int(page)
     if indexing_blocked(request=request):
         return _response(RenderedPage(render_urlset([])))
     site = get_current_site(request)
     site_id = get_current_site_id(request)
-    ttl = cache.cache_ttl()
-    key = cache.page_key(section, page, site_id, request.scheme, site.domain) if ttl else None
-    bounds = cache.get(cache.bounds_key(section, site_id, site.domain)) if ttl else None
+    gens = cache.generations() if cache.cache_ttl() else None
+    key = cache.page_key(section, page, (site_id, request.scheme, site.domain), gens)
+    bounds = cache.get(cache.bounds_key(section, site_id, site.domain, gens))
 
     def render():
         try:

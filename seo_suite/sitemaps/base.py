@@ -16,8 +16,11 @@ site, ``SeoPath``, ``SeoObject``, extension providers and the object's own
 * Pages are cut from the raw ``items()``; the filters run per page, so a page
   may list fewer than ``limit`` URLs. Before resolving, every provider's
   ``prefetch`` reads the page's rules in a few batched queries.
-* An instance may be shared between threads (Django's own views): the state of
-  one ``get_urls`` call lives in a context variable, not on the instance.
+* The state of one ``get_urls`` call (domain, site, resolved items) lives in a
+  context variable, not on the instance, so concurrent calls on a shared
+  instance list the right URLs. Django's own views still read
+  ``latest_lastmod`` from the instance afterwards (their ``Last-Modified``);
+  the package's views use a new instance per request.
 * ``lastmod`` comes from ``lastmod_field`` and is written with time and offset;
   future values are dropped. ``get_latest_lastmod()`` is one ``MAX()`` query.
 * The resolution runs without the cache, without the ``seo_metadata_resolved``
@@ -53,6 +56,7 @@ from django.contrib.sitemaps import Sitemap
 from django.core.paginator import Paginator
 from django.db.models import QuerySet
 from django.utils import translation
+from django.utils.encoding import iri_to_uri
 
 from ..guard import indexing_blocked
 from ..robots import is_noindex
@@ -216,7 +220,7 @@ class SeoSitemap(Sitemap):
             domain = run.domain if run is not None else None
             if not (parts.netloc and domain and parts.netloc.lower() != domain.lower()):
                 path = parts.path or "/"
-                return f"{path}?{parts.query}" if parts.query else path
+                return iri_to_uri(f"{path}?{parts.query}" if parts.query else path)
             # A cross-domain canonical: don't rewrite it onto this domain.
         # The path read before resolution (no second get_absolute_url call).
         return known_path if known_path is not None else super().location(item)
@@ -314,6 +318,7 @@ class SeoSitemap(Sitemap):
             with _language(lang):
                 return item.get_absolute_url()
         except Exception:  # noqa: BLE001 - the default location will raise if it matters
+            logger.debug("seo_suite: get_absolute_url() of sitemap item %r failed", item, exc_info=True)
             return None
 
     def _seo_resolve_entries(self, entries: list[_Entry]) -> None:

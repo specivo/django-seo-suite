@@ -14,8 +14,9 @@ primary key. Its pages can then be cut by key instead of ``OFFSET``:
   them it finds the page's first key with one key-only ``OFFSET`` probe.
 
 A queryset ordered by something else, a sliced, distinct or combined queryset,
-a model with a composite primary key and a plain list are paged by Django's
-``Paginator`` and get the section's ``lastmod`` on every page.
+a model whose primary key is not a single integer (UUID, string, composite) and
+a plain list are paged by Django's ``Paginator`` and get the section's
+``lastmod`` on every page.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ def keyset_source(items) -> QuerySet | None:
     An explicit ``order_by()`` other than the primary key opts out; a model's
     ``Meta.ordering`` does not (sitemap order carries no meaning).
     """
-    if not isinstance(items, QuerySet) or _composite_pk(items.model):
+    if not isinstance(items, QuerySet) or not _integer_pk(items.model):
         return None
     query = items.query
     if query.is_sliced or query.distinct or query.combinator or query.extra_order_by:
@@ -59,12 +60,33 @@ def keyset_source(items) -> QuerySet | None:
     return items.order_by("pk")
 
 
-def _composite_pk(model) -> bool:
-    try:
-        from django.db.models import CompositePrimaryKey
-    except ImportError:  # Django < 5.2
-        return False
-    return isinstance(model._meta.pk, CompositePrimaryKey)
+#: Primary-key field types paged by key: integers grow with inserts and have ``MAX()`` everywhere
+#: (PostgreSQL has no ``max(uuid)``; random UUIDs would land inside existing pages).
+_INTEGER_PK_TYPES = frozenset(
+    {
+        "AutoField",
+        "BigAutoField",
+        "SmallAutoField",
+        "IntegerField",
+        "BigIntegerField",
+        "SmallIntegerField",
+        "PositiveIntegerField",
+        "PositiveBigIntegerField",
+        "PositiveSmallIntegerField",
+    }
+)
+
+#: Largest page number accepted; a bigger one is "no such page" (no ``OFFSET`` overflow).
+MAX_PAGE = 1_000_000
+
+
+def _integer_pk(model) -> bool:
+    """Whether ``model`` has a single integer primary key (composite keys and UUIDs are not)."""
+    pk = model._meta.pk
+    while getattr(pk, "is_relation", False) and getattr(pk, "target_field", None) is not None:
+        pk = pk.target_field  # a multi-table child: the parent's key
+    get_type = getattr(pk, "get_internal_type", None)
+    return get_type is not None and get_type() in _INTEGER_PK_TYPES
 
 
 def scan_pages(source: QuerySet, per_page: int, lastmod_field: str | None) -> SectionPages:
@@ -125,6 +147,6 @@ def validate_page(number, num_pages: int | None) -> int:
         value = int(number)
     except (TypeError, ValueError):
         raise PageNotAnInteger("That page number is not an integer") from None
-    if value < 1 or (num_pages is not None and value > num_pages):
+    if value < 1 or value > MAX_PAGE or (num_pages is not None and value > num_pages):
         raise EmptyPage("That page contains no results")
     return value

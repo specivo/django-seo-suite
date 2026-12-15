@@ -162,6 +162,41 @@ class TestBuild:
         builder = SitemapBuilder(tmp_path, "https://example.com/", BuildOptions(sections=("events",)))
         assert list(builder.sitemaps) == ["events"]
 
+    def test_partial_build_keeps_other_sections_in_the_index(self, settings, tmp_path):
+        import datetime
+
+        from tests.testapp.models import Event
+
+        settings.SEO_SUITE = {"SITEMAPS": {**SECTIONS, "events": "tests.testapp.sitemaps.EventSitemap"}}
+        Article.objects.create(
+            title="A", slug="a", updated_at=datetime.datetime(2026, 1, 2, tzinfo=datetime.timezone.utc)
+        )
+        Event.objects.create(slug="e")
+        assert _run("--output", tmp_path, "--base-url", "https://example.com/") == 0
+        before = (tmp_path / "sitemap.xml").read_text()
+        assert _run("--output", tmp_path, "--base-url", "https://example.com/", "--section", "events") == 0
+        after = (tmp_path / "sitemap.xml").read_text()
+        assert _locs(tmp_path / "sitemap.xml") == [
+            "https://example.com/sitemap-articles-1.xml",
+            "https://example.com/sitemap-events-1.xml",
+        ]
+        # The section not rebuilt keeps the lastmod the previous index gave it.
+        assert before.split("</sitemap>")[0] == after.split("</sitemap>")[0]
+
+    def test_section_failing_to_plan_keeps_its_files(self, sections, tmp_path, monkeypatch):
+        _articles(3)
+        assert _run("--output", tmp_path, "--base-url", "https://example.com/") == 0
+
+        def broken(sitemap):
+            raise RuntimeError("database down")
+
+        monkeypatch.setattr(build_module, "section_pages", broken)
+        assert _run("--output", tmp_path, "--base-url", "https://example.com/") == 1
+        assert _locs(tmp_path / "sitemap.xml") == [
+            "https://example.com/sitemap-articles-1.xml",
+            "https://example.com/sitemap-articles-2.xml",
+        ]
+
 
 class TestConfigurationErrors:
     def test_no_sections_exits_1(self, tmp_path):

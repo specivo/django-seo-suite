@@ -135,10 +135,19 @@ class TestSectionView:
         assert _locs(_xml(response)) == [f"http://{HOST}/articles/a{i}/" for i in range(3)]
         assert response["Last-Modified"] == "Thu, 01 Jan 2026 00:00:00 GMT"
 
-    @pytest.mark.parametrize("query", ["?p=2", "?p=0", "?p=x", "?p=%C2%B2", "?p=-1"])
+    @pytest.mark.parametrize(
+        "query", ["?p=2", "?p=0", "?p=x", "?p=%C2%B2", "?p=-1", "?p=99999999999999999999", "?p=1000001"]
+    )
     def test_bad_page_is_404(self, client, sections, query):
         _articles(1)
         assert client.get(f"/sitemap-articles.xml{query}").status_code == 404
+
+    def test_no_last_modified_when_an_entry_has_no_lastmod(self, client, sections):
+        Article.objects.create(title="a", slug="dated", updated_at=datetime.datetime(2026, 1, 1, tzinfo=UTC))
+        Article.objects.create(title="b", slug="undated")
+        response = client.get("/sitemap-articles.xml")
+        assert len(_locs(_xml(response))) == 2
+        assert "Last-Modified" not in response
 
     def test_unknown_section_is_404(self, client, sections):
         assert client.get("/sitemap-nope.xml").status_code == 404

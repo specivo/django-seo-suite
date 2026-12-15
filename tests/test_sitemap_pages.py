@@ -206,6 +206,34 @@ class TestPaging:
         assert sitemap.paginator.num_pages == 4
         assert len(sitemap.get_urls(page=1, site=_SITE, protocol="https")) == 2
 
+    def test_section_of_exact_multiple(self):
+        _articles(20)
+        sitemap = _sitemap(Article.objects.all, limit=10)
+        pages = sitemap._seo_pages()
+        assert pages.num_pages == 2 and len(pages.bounds) == 1
+        assert len(_locs(sitemap, page=2)) == 10
+        with pytest.raises(EmptyPage):
+            _locs(sitemap, page=3)
+
+    def test_deleted_rows_between_index_and_page(self):
+        _articles(25)
+        sitemap = _sitemap(Article.objects.all, limit=10)
+        bounds = sitemap._seo_pages().bounds
+        Article.objects.filter(slug__in=["a10", "a11"]).delete()
+        assert len(sitemap._seo_get_urls(2, _SITE, "https", bounds=bounds)) == 8
+
+    def test_non_integer_keys_use_the_paginator(self):
+        from seo_suite.sitemaps.paging import keyset_source
+        from tests.testapp.models import ExternalCode, ExternalDocument
+
+        assert keyset_source(ExternalDocument.objects.all()) is None
+        assert keyset_source(ExternalCode.objects.all()) is None
+
+    def test_page_number_overflow_is_an_empty_page(self):
+        _articles(1)
+        with pytest.raises(EmptyPage):
+            _locs(_sitemap(Article.objects.all), page=10**20)
+
     def test_empty_section_has_one_empty_page(self):
         sitemap = _sitemap(Article.objects.all)
         assert sitemap._seo_pages().num_pages == 1
@@ -478,6 +506,13 @@ class TestLastmod:
         assert pages.bounds is None
         assert pages.lastmods == [datetime.date(2026, 2, 1)] * 2
         assert _locs(sitemap, page=1) == ["https://example.com/events/a/"]
+
+    def test_date_field_without_time_zones(self, settings):
+        settings.USE_TZ = False
+        Event.objects.create(slug="a", modified=datetime.date(2026, 2, 1))
+        sitemap = _sitemap(lambda: Event.objects.all(), lastmod_field="modified")
+        assert sitemap._seo_pages().lastmods == [datetime.date(2026, 2, 1)]
+        assert sitemap.get_urls(site=_SITE, protocol="https")[0]["lastmod"] == datetime.date(2026, 2, 1)
 
     def test_future_value_dropped_naive_made_aware(self):
         now = datetime.datetime(2026, 6, 1, 12, 0, tzinfo=UTC)

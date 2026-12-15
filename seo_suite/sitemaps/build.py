@@ -36,6 +36,9 @@ from ..conf import get_settings
 from .discovery import get_sitemaps
 from .render import IndexEntry, render_index, render_section_page, section_pages
 
+_PAGE_FILE = re.compile(r"^sitemap-(?P<section>[a-z0-9_-]+)-(?P<number>[0-9]+)\.xml(\.gz)?$")
+_SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+
 logger = logging.getLogger("seo_suite")
 
 INDEX_FILENAME = "sitemap.xml"
@@ -116,7 +119,10 @@ class SitemapBuilder:
         self.compress = options.compress
         self.max_seconds = options.max_seconds
         self.dry_run = options.dry_run
-        self.sitemaps = self._select(get_sitemaps(), options.sections)
+        configured = get_sitemaps()
+        #: Every configured section, in order: the index lists them all, built in this run or not.
+        self.section_names = list(configured)
+        self.sitemaps = self._select(configured, options.sections)
         self.site = self._site()
 
     @staticmethod
@@ -197,28 +203,75 @@ class SitemapBuilder:
             return
         result.written.append(page.filename)
 
+    def _existing_files(self) -> list[tuple[str, int, str]]:
+        """``(section, number, filename)`` of the page files in the output directory."""
+        if not self.output.is_dir():
+            return []
+        found = []
+        for path in self.output.iterdir():
+            match = _PAGE_FILE.match(path.name)
+            if match:
+                found.append((match["section"], int(match["number"]), path.name))
+        return sorted(found)
+
     def _remove_stale(self, pages: list[_Page], result: BuildResult) -> None:
         """Delete page files of the built sections beyond their current page count."""
         keep = {page.filename for page in pages}
         built = {page.section for page in pages}
-        pattern = re.compile(r"^sitemap-(?P<section>[a-z0-9_-]+)-(?P<number>[0-9]+)\.xml(\.gz)?$")
-        if not self.output.is_dir():
-            return
-        for path in self.output.iterdir():
-            match = pattern.match(path.name)
-            if match and match["section"] in built and path.name not in keep:
+        for section, _number, name in self._existing_files():
+            path = self.output / name
+            if section in built and name not in keep:
                 if not self.dry_run:
                     path.unlink(missing_ok=True)
                 result.removed.append(path.name)
 
     def _write_index(self, pages: list[_Page], result: BuildResult) -> None:
-        listed = [page for page in pages if self.dry_run or (self.output / page.filename).exists()]
-        entries = [IndexEntry(self.base + page.filename, page.lastmod) for page in listed]
+        """The index of every configured section.
+
+        Sections built in this run list their page files that exist. The others
+        (not selected with ``--section``, or failed while planning) keep the files
+        already on disk, with the ``lastmod`` the previous index gave them.
+        """
+        planned: dict[str, list[_Page]] = {}
+        for page in pages:
+            if self.dry_run or (self.output / page.filename).exists():
+                planned.setdefault(page.section, []).append(page)
+        built = {page.section for page in pages}
+        previous = self._previous_lastmods()
+        existing: dict[str, list[str]] = {}
+        for section, _number, name in self._existing_files():
+            existing.setdefault(section, []).append(name)
+        entries = []
+        for section in self.section_names:
+            if section in built:
+                entries.extend(IndexEntry(self.base + p.filename, p.lastmod) for p in planned.get(section, []))
+            else:
+                entries.extend(
+                    IndexEntry(self.base + name, previous.get(self.base + name)) for name in existing.get(section, [])
+                )
         if self.dry_run:
             result.written.append(INDEX_FILENAME)
             return
         self._write(INDEX_FILENAME, render_index(entries).content, compress=False)
         result.written.append(INDEX_FILENAME)
+
+    def _previous_lastmods(self) -> dict:
+        """``{location: lastmod}`` of the index this command wrote last time (empty if unreadable)."""
+        from xml.etree import ElementTree
+
+        from django.utils.dateparse import parse_date, parse_datetime
+
+        try:
+            root = ElementTree.parse(self.output / INDEX_FILENAME).getroot()
+        except (OSError, ElementTree.ParseError):
+            return {}
+        lastmods = {}
+        for entry in root.findall(f"{{{_SITEMAP_NS}}}sitemap"):
+            loc = entry.findtext(f"{{{_SITEMAP_NS}}}loc")
+            text = entry.findtext(f"{{{_SITEMAP_NS}}}lastmod")
+            if loc and text:
+                lastmods[loc.strip()] = parse_datetime(text.strip()) or parse_date(text.strip())
+        return lastmods
 
     def _write(self, filename: str, content: str, *, compress: bool) -> None:
         """Write ``filename`` in the output directory atomically."""
