@@ -27,8 +27,12 @@ def _run():
 
 
 class TestValidConfiguration:
-    def test_test_settings_produce_no_messages(self):
+    def test_test_settings_produce_no_messages(self, monkeypatch):
         # Runs in every CI variant (sites on, contrib off, extension app on).
+        # AI crawler presets: pin "today" to the data review so I030 does not appear a year later.
+        from seo_suite import ai_crawlers
+
+        monkeypatch.setattr(ai_crawlers, "_today", lambda: ai_crawlers.presets().reviewed)
         assert _run() == []
 
     def test_all_checks_registered_under_tag(self):

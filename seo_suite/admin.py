@@ -15,13 +15,14 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from .admin_guard import IndexingGuardNoticeMixin
+from .admin_presets import AiCrawlerPresetsMixin
 from .models import RobotsTxt
 
 RACE_MESSAGE = _("Another version was published at the same time. Reload and try again.")
 
 
 @admin.register(RobotsTxt)
-class RobotsTxtAdmin(IndexingGuardNoticeMixin, admin.ModelAdmin):
+class RobotsTxtAdmin(AiCrawlerPresetsMixin, IndexingGuardNoticeMixin, admin.ModelAdmin):
     list_display = ("version", "label", "site_id", "is_active", "created_at", "activated_at", "created_by")
     list_filter = ("is_active", "site_id")
     search_fields = ("label", "note", "content")
@@ -42,10 +43,11 @@ class RobotsTxtAdmin(IndexingGuardNoticeMixin, admin.ModelAdmin):
                 "Past versions are read-only. To change robots.txt, add a new "
                 "version. Use the Activate action to roll back."
             )
-        return (
-            (None, {"fields": ("label", "site_id", "content", "note"), "description": description}),
-            (_("Status"), {"fields": self._status_fields}),
-        )
+        main = (None, {"fields": ("label", "site_id", "content", "note"), "description": description})
+        status = (_("Status"), {"fields": self._status_fields})
+        # AI crawler presets: add form only (past versions are read-only).
+        presets = self.preset_fieldsets() if obj is None else ()
+        return (main, *presets, status)
 
     def get_readonly_fields(self, request, obj=None):
         readonly = list(self._status_fields)
@@ -77,6 +79,7 @@ class RobotsTxtAdmin(IndexingGuardNoticeMixin, admin.ModelAdmin):
                 % {"version": obj.version, "scope": self._scope(obj)},
                 level=messages.SUCCESS,
             )
+            self.preset_messages(request, form)
 
     @admin.action(description=_("Roll back to the selected version (re-publish it)"), permissions=["change"])
     def activate_selected(self, request, queryset):

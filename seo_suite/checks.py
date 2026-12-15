@@ -29,6 +29,8 @@ ID                        Level    Condition
 ``seo_suite.W034``        Warning  a header rule matches every path (the whole site)
 ``seo_suite.W035``        Warning  a header rule pattern starts with ``.*`` (slow on long paths, and redundant)
 ``seo_suite.W036``        Warning  header settings are set but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
+``seo_suite.E033``        Error    the AI crawler data file shipped with the package cannot be loaded
+``seo_suite.I030``        Info     the AI crawler data file was reviewed more than a year ago
 ========================  =======  ===========================================================
 """
 
@@ -615,6 +617,40 @@ def check_robots_header_config(app_configs=None, **kwargs) -> list[checks.CheckM
     return messages
 
 
+# --- AI crawler presets (E033, I030) --------------------------------------------
+
+
+def check_ai_crawler_data(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E033 / I030: the shipped crawler list loads; nudge when its review is over a year old.
+
+    Info level, so ``check --fail-level WARNING`` in CI is not affected. Findings in the
+    live robots.txt are reported by ``seo_robots_presets --check``: checks do not query
+    the database.
+    """
+    from . import ai_crawlers
+
+    try:
+        data = ai_crawlers.presets()
+    except Exception as exc:  # noqa: BLE001 - a broken install becomes a message
+        return [
+            checks.Error(
+                f"The AI crawler data file (seo_suite/data/ai_crawlers.json) cannot be loaded: {exc}",
+                hint="Reinstall django-seo-suite; the robots.txt admin hides the AI crawler presets until then.",
+                id="seo_suite.E033",
+            )
+        ]
+    if not ai_crawlers.is_stale(data):
+        return []
+    return [
+        checks.Info(
+            f"The AI crawler presets were last reviewed on {data.reviewed.isoformat()}, more than a year ago. "
+            "Operators rename and add crawlers often.",
+            hint="Upgrade django-seo-suite for a reviewed list, then run 'manage.py seo_robots_presets --refresh'.",
+            id="seo_suite.I030",
+        )
+    ]
+
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -632,6 +668,8 @@ ALL_CHECKS = (
     # X-Robots-Tag header
     check_robots_header_settings,
     check_robots_header_config,
+    # AI crawler presets
+    check_ai_crawler_data,
 )
 
 #: Checks that run only under ``manage.py check --deploy``.
