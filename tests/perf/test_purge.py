@@ -122,7 +122,14 @@ def _record(perf_report, label, records, probes, batch_times, elapsed, budget):
     )
     errors = len(probe.result.errors) + len(writer.result.errors)
     perf_report.add(f"{label}: probe and writer errors, samples", f"{errors}, {probe.result.samples:,}", "0")
-    perf_report.add(f"{label}: one batch, worst", f"{max(batch_times):.3f} s", "< 0.5 s")
+    ordered = sorted(batch_times)
+    p99 = ordered[int(len(ordered) * 0.99) - 1] if len(ordered) >= 100 else ordered[-1]
+    over = sum(1 for t in ordered if t >= 0.5)
+    perf_report.add(
+        f"{label}: one batch, median / p99 / worst",
+        f"{ordered[len(ordered) // 2]:.3f} / {p99:.3f} / {ordered[-1]:.3f} s, {over} at 0.5 s or more",
+        "< 0.5 s",
+    )
     duty = sum(batch_times) / elapsed if elapsed else 0
     total = f"{elapsed:.1f} s for {records:,} rows, {len(batch_times):,} batches, busy {duty:.0%}"
     perf_report.add(f"{label}: total", total, "reported")
