@@ -197,3 +197,6 @@ jobs:
       - run: pip install build twine
       - run: python -m build
       - run: twine check dist/*
+      # Package data: the AI crawler presets must ship in the wheel.
+      - run: python -m zipfile -l dist/*.whl | grep -q "seo_suite/data/ai_crawlers.json"
+      - run: python -m zipfile -l dist/*.whl | grep -q "seo_suite/static/seo_suite/admin/ai_crawlers.css"

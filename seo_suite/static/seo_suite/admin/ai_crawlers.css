@@ -1,0 +1,4 @@
+/* AI crawler presets on the robots.txt add form. */
+.seo-ai-crawler-help a { text-decoration: underline; }
+form .aligned label.vCheckboxLabel.seo-ai-crawler-label { display: inline; width: auto; min-width: 0; float: none; }
+form .aligned div.help.seo-ai-crawler-help { margin: 2px 0 10px 1.75em; padding-left: 0; }
