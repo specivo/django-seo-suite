@@ -56,6 +56,8 @@ if _flag("SEO_SUITE_TEST_SITES"):
 if not _flag("SEO_SUITE_TEST_NO_CONTRIB"):
     INSTALLED_APPS.append("seo_suite.contrib.seopath")
     INSTALLED_APPS.append("seo_suite.contrib.seoobject")
+    # Redirect manager: its middleware is added below MIDDLEWARE.
+    INSTALLED_APPS.append("seo_suite.contrib.redirects")
 
 if _flag("SEO_SUITE_TEST_PRO"):
     INSTALLED_APPS.append("tests.fakepro")
@@ -161,6 +163,10 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
 ]
+
+# Redirect manager: first in the list, so it sees every other middleware's final status.
+if "seo_suite.contrib.redirects" in INSTALLED_APPS:
+    MIDDLEWARE.insert(0, "seo_suite.contrib.redirects.middleware.RedirectMiddleware")
 
 TEMPLATES = [
     {
