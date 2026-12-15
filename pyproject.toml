@@ -91,5 +91,8 @@ DJANGO_SETTINGS_MODULE = "tests.settings_test"
 python_files = ["test_*.py"]
 pythonpath = ["."]
 # Local performance tests (tests/perf) run only when asked for: pytest -m perf.
-addopts = "-m 'not perf'"
-markers = ["perf: local performance test on a real database; deselected unless -m perf is given"]
+addopts = "-m 'not perf and not live_indexnow'"
+markers = [
+    "perf: local performance test on a real database; deselected unless -m perf is given",
+    "live_indexnow: posts to the real IndexNow endpoint; deselected unless -m live_indexnow is given",
+]
