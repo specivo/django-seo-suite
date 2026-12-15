@@ -11,6 +11,10 @@ Public names (SemVer):
   ``lastmod_field`` (``AUTO``), ``exclude_noindex``, ``exclude_cross_host_canonical``,
   ``cache_models``. Methods and attributes starting with ``_seo`` are internal.
 * ``seo_suite.sitemaps.urls``: ``/sitemap.xml`` (index) and ``/sitemap-<section>.xml``.
+* Images (``seo_suite.sitemaps.entries``): ``SeoSitemap.images(item)``, ``image_fields``,
+  ``entry_prefetch_related``, ``prefetch_entries(items)``, ``is_stable_image_url(url)``,
+  ``seo_metadata(item)``; :class:`SitemapImage`, :class:`UnstableImageURL`, :func:`is_signed_url`,
+  ``IMAGE_NAMESPACE``, ``MAX_IMAGES_PER_URL``.
 * The templates ``seo_suite/sitemap.xml`` (context ``urlset``, ``namespaces``) and
   ``seo_suite/sitemap_index.xml`` (``sitemaps`` with ``location``, ``last_mod``). URL dicts
   may gain keys in later releases (image, video and news entries).
@@ -25,3 +29,14 @@ from .base import AUTO, SeoSitemap
 from .discovery import SitemapSection, get_sitemap_classes, get_sitemaps, sitemap_sections
 
 __all__ = ["AUTO", "SeoSitemap", "SitemapSection", "get_sitemap_classes", "get_sitemaps", "sitemap_sections"]
+
+# Images (0.5.0).
+from .entries import (  # noqa: E402
+    IMAGE_NAMESPACE,
+    MAX_IMAGES_PER_URL,
+    SitemapImage,
+    UnstableImageURL,
+    is_signed_url,
+)
+
+__all__ += ["IMAGE_NAMESPACE", "MAX_IMAGES_PER_URL", "SitemapImage", "UnstableImageURL", "is_signed_url"]

@@ -15,6 +15,7 @@ from typing import Any
 
 from django.template.loader import render_to_string
 
+from .entries import XHTML_NAMESPACE, namespaces_for  # noqa: F401 - XHTML_NAMESPACE re-exported
 from .lastmod import latest
 from .paging import SectionPages
 
@@ -22,10 +23,6 @@ logger = logging.getLogger("seo_suite")
 
 SITEMAP_TEMPLATE = "seo_suite/sitemap.xml"
 INDEX_TEMPLATE = "seo_suite/sitemap_index.xml"
-
-#: XML namespace of hreflang alternates, declared only on pages that have some.
-XHTML_NAMESPACE = ("xhtml", "http://www.w3.org/1999/xhtml")
-
 
 @dataclass
 class IndexEntry:
@@ -40,11 +37,6 @@ class RenderedPage:
     content: str
     #: The latest ``lastmod`` of the page when every entry has one (``Last-Modified``).
     last_modified: Any = None
-
-
-def namespaces_for(urls: list[dict]) -> list[tuple[str, str]]:
-    """The extra namespaces a page uses."""
-    return [XHTML_NAMESPACE] if any(url.get("alternates") for url in urls) else []
 
 
 def render_urlset(urls: list[dict]) -> str:
