@@ -190,3 +190,50 @@ class TestExcludeNoindex:
     def test_i18n_noindex_excluded_per_language(self):
         items = [_RobotsItem("/about/", "noindex")]
         assert _locations(_sitemap(items, i18n=True)) == []
+
+
+@pytest.mark.skipif(not _HAS_SEOPATH, reason="seopath contrib app not installed")
+class TestSiteScope:
+    """Items are resolved for the site Django passes to ``get_urls``, not the default site."""
+
+    def _site(self, site_id):
+        return types.SimpleNamespace(domain="example.com", name="example.com", id=site_id)
+
+    def _urls(self, sitemap, site):
+        return [entry["location"] for entry in sitemap.get_urls(site=site, protocol="https")]
+
+    def test_site_specific_rule_follows_sitemap_site(self):
+        from seo_suite.contrib.seopath.models import SeoPath
+        from tests.testapp.models import Listing
+
+        Listing.objects.create(name="L", slug="l")
+        SeoPath.objects.create(path="/listings/l/", site_id=2, canonical="/site-two/")
+        sitemap = _sitemap(Listing.objects.all())
+        assert self._urls(sitemap, self._site(2)) == ["https://example.com/site-two/"]
+        assert self._urls(sitemap, self._site(1)) == ["https://example.com/listings/l/"]
+
+    def test_noindex_of_another_site_does_not_hide_item(self):
+        from seo_suite.contrib.seopath.models import SeoPath
+        from tests.testapp.models import Listing
+
+        Listing.objects.create(name="L", slug="l")
+        SeoPath.objects.create(path="/listings/l/", site_id=2, robots="noindex")
+        sitemap = _sitemap(Listing.objects.all())
+        assert self._urls(sitemap, self._site(2)) == []
+        assert self._urls(sitemap, self._site(1)) == ["https://example.com/listings/l/"]
+
+    def test_site_without_id_falls_back_to_current_site(self, monkeypatch):
+        import seo_suite.sites
+
+        monkeypatch.setattr(seo_suite.sites, "get_current_site_id", lambda request=None: 7)
+        assert SeoSitemap().get_seo_site_id(_SITE) == 7
+        assert SeoSitemap().get_seo_site_id(self._site(3)) == 3
+
+    def test_hook_can_be_overridden(self):
+        from seo_suite.contrib.seopath.models import SeoPath
+        from tests.testapp.models import Listing
+
+        Listing.objects.create(name="L", slug="l")
+        SeoPath.objects.create(path="/listings/l/", site_id=5, canonical="/site-five/")
+        sitemap = _sitemap(Listing.objects.all(), get_seo_site_id=lambda self, site: 5)
+        assert self._urls(sitemap, _SITE) == ["https://example.com/site-five/"]
