@@ -1,6 +1,6 @@
 """Append-only registries — the backbone of the extension system.
 
-Extension packages (e.g. the paid ``django-seo-suite-pro``) register their
+A project's own code and third-party extension packages register their
 providers and head renderers here, typically from a ``seo_extensions.py`` module
 that the app autodiscovery imports at startup. Registration is idempotent
 (keyed by a stable dotted name) so double-discovery / autoreload is safe.
@@ -53,7 +53,10 @@ class ProviderRegistry:
 class RendererRegistry:
     """Named callables that contribute extra ``<head>`` fragments at render time.
 
-    Each renderer is ``callable(context, finalized_metadata) -> str | SafeString``.
+    Each renderer is ``callable(request, metadata) -> str | SafeString``, where
+    ``request`` is the template's request (or ``None``) and ``metadata`` the
+    ``FinalizedSeoMetadata`` (or ``None``). The output is inserted unescaped. A
+    renderer that raises is logged on the ``seo_suite`` logger and skipped.
     """
 
     def __init__(self) -> None:

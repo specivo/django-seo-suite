@@ -1,0 +1,336 @@
+"""System checks for django-seo-suite configuration (``manage.py check --tag seo_suite``).
+
+Every check reads the package settings through ``conf.get_settings()`` and never
+raises: a failing import or lookup becomes a check message instead.
+
+========================  =======  ===========================================================
+ID                        Level    Condition
+========================  =======  ===========================================================
+``seo_suite.E001``        Error    ``RESOLVER_CLASS`` cannot be imported or is not a ``BaseResolver``
+``seo_suite.E002``        Error    ``JSONLD_SERIALIZER`` / ``SITE_ID_RESOLVER`` not importable or callable
+``seo_suite.E003``        Error    ``CACHE_BACKEND`` is not a ``CACHES`` alias (when a cache TTL is set)
+``seo_suite.E004``        Error    an ``OBJECT_MODELS`` entry is not an installed model
+``seo_suite.E005``        Error    ``contrib.seoobject`` installed without ``django.contrib.contenttypes``
+``seo_suite.E006``        Error    ``DEFAULTS`` / ``SITE_DEFAULTS`` has a key that is not a ``SeoMetadata`` field
+``seo_suite.W001``        Warning  no ``DjangoTemplates`` engine uses the ``seo_suite.context.seo`` processor
+``seo_suite.W002``        Warning  ``OBJECT_MODELS`` is set but ``contrib.seoobject`` is not installed
+``seo_suite.W003``        Warning  an ``OBJECT_MODELS`` model has a non-integer primary key
+``seo_suite.W004``        Warning  ``SEO_SUITE`` has a key the package does not know
+``seo_suite.W005``        Warning  a ``DEFAULT_SCHEMA_PROFILES`` key is not a registered profile
+``seo_suite.W006``        Warning  a cache TTL is set but the cache backend is ``DummyCache``
+========================  =======  ===========================================================
+"""
+
+from __future__ import annotations
+
+from dataclasses import fields
+from typing import Any
+
+from django.core import checks
+from django.utils.module_loading import import_string
+
+TAG = "seo_suite"
+
+_SEOOBJECT_APP = "seo_suite.contrib.seoobject"
+_CONTEXT_PROCESSOR = "seo_suite.context.seo"
+_DJANGO_TEMPLATES = "django.template.backends.django.DjangoTemplates"
+_DUMMY_CACHE = "django.core.cache.backends.dummy.DummyCache"
+
+
+def _raw(key: str) -> Any:
+    """The merged setting value without importing dotted paths."""
+    from .conf import get_settings
+
+    try:
+        return get_settings()._merged.get(key)
+    except Exception:  # noqa: BLE001 - a malformed SEO_SUITE must not crash the check run
+        return None
+
+
+def _load(value: Any) -> tuple[Any, str | None]:
+    """Import ``value`` when it is a dotted path; return ``(object, error)``."""
+    if not isinstance(value, str):
+        return value, None
+    try:
+        return import_string(value), None
+    except Exception as exc:  # noqa: BLE001 - any import failure becomes a message
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def _caching_enabled() -> bool:
+    for key in ("CACHE_TTL", "ROBOTS_CACHE_TTL"):
+        try:
+            if (_raw(key) or 0) > 0:
+                return True
+        except TypeError:
+            continue
+    return False
+
+
+def check_resolver_class(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E001: ``RESOLVER_CLASS`` must import and subclass ``BaseResolver``."""
+    from .resolver import BaseResolver
+
+    value = _raw("RESOLVER_CLASS")
+    obj, error = _load(value)
+    if error is None and isinstance(obj, type) and issubclass(obj, BaseResolver):
+        return []
+    reason = error or "it is not a subclass of seo_suite.resolver.BaseResolver"
+    return [
+        checks.Error(
+            f"SEO_SUITE['RESOLVER_CLASS'] = {value!r} is not usable ({reason}).",
+            hint="Set it to the dotted path of a seo_suite.resolver.BaseResolver subclass.",
+            id="seo_suite.E001",
+        )
+    ]
+
+
+def check_callables(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E002: ``JSONLD_SERIALIZER`` and ``SITE_ID_RESOLVER`` must import and be callable."""
+    messages: list[checks.CheckMessage] = []
+    for key in ("JSONLD_SERIALIZER", "SITE_ID_RESOLVER"):
+        value = _raw(key)
+        if value is None and key == "SITE_ID_RESOLVER":
+            continue  # optional
+        obj, error = _load(value)
+        if error is None and callable(obj):
+            continue
+        reason = error or "it is not callable"
+        messages.append(
+            checks.Error(
+                f"SEO_SUITE[{key!r}] = {value!r} is not usable ({reason}).",
+                hint="Set it to the dotted path of a callable.",
+                id="seo_suite.E002",
+            )
+        )
+    return messages
+
+
+def check_cache_backend(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E003 / W006: the cache alias must exist and must not be a dummy cache when caching is on."""
+    if not _caching_enabled():
+        return []
+    from django.conf import settings
+
+    alias = _raw("CACHE_BACKEND")
+    caches = getattr(settings, "CACHES", {}) or {}
+    if alias not in caches:
+        return [
+            checks.Error(
+                f"SEO_SUITE['CACHE_BACKEND'] = {alias!r} is not an alias in settings.CACHES.",
+                hint=f"Use one of: {', '.join(sorted(map(str, caches))) or '(none configured)'}.",
+                id="seo_suite.E003",
+            )
+        ]
+    backend = (caches.get(alias) or {}).get("BACKEND")
+    if backend == _DUMMY_CACHE:
+        return [
+            checks.Warning(
+                f"SEO_SUITE caching is enabled but cache {alias!r} uses DummyCache.",
+                hint="Caching is configured but will store nothing; point CACHE_BACKEND at a real cache "
+                "or set CACHE_TTL and ROBOTS_CACHE_TTL to 0.",
+                id="seo_suite.W006",
+            )
+        ]
+    return []
+
+
+def _object_model_entries() -> list:
+    entries = _raw("OBJECT_MODELS") or []
+    if isinstance(entries, str):
+        return [entries]
+    try:
+        return list(entries)
+    except TypeError:
+        return [entries]
+
+
+def check_object_models(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E004 / W002 / W003: ``OBJECT_MODELS`` entries must be installed integer-keyed models."""
+    from django.apps import apps
+
+    entries = _object_model_entries()
+    if not entries:
+        return []
+    messages: list[checks.CheckMessage] = []
+    if not apps.is_installed(_SEOOBJECT_APP):
+        messages.append(
+            checks.Warning(
+                "SEO_SUITE['OBJECT_MODELS'] is set but seo_suite.contrib.seoobject is not installed.",
+                hint=f"Add {_SEOOBJECT_APP!r} to INSTALLED_APPS, or remove OBJECT_MODELS.",
+                id="seo_suite.W002",
+            )
+        )
+
+    bad: list[str] = []
+    non_integer: list[str] = []
+    for entry in entries:
+        try:
+            model = apps.get_model(entry)
+        except Exception:  # noqa: BLE001 - LookupError, ValueError, TypeError ...
+            bad.append(repr(entry))
+            continue
+        pk = model._meta.pk
+        if pk is None or pk.get_internal_type() not in _INTEGER_FIELD_TYPES:
+            non_integer.append(entry)
+    if bad:
+        messages.append(
+            checks.Error(
+                f"SEO_SUITE['OBJECT_MODELS'] has entries that are not installed models: {', '.join(bad)}.",
+                hint="Use 'app_label.ModelName' for models of installed apps.",
+                id="seo_suite.E004",
+            )
+        )
+    if non_integer:
+        messages.append(
+            checks.Warning(
+                f"SEO_SUITE['OBJECT_MODELS'] lists models without an integer primary key: {', '.join(non_integer)}.",
+                hint="SeoObject.object_id is a positive integer, so rules cannot be attached to these models.",
+                id="seo_suite.W003",
+            )
+        )
+    return messages
+
+
+_INTEGER_FIELD_TYPES = {
+    "AutoField",
+    "BigAutoField",
+    "SmallAutoField",
+    "IntegerField",
+    "BigIntegerField",
+    "SmallIntegerField",
+    "PositiveIntegerField",
+    "PositiveBigIntegerField",
+    "PositiveSmallIntegerField",
+}
+
+
+def check_contenttypes(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E005: ``contrib.seoobject`` needs ``django.contrib.contenttypes``."""
+    from django.apps import apps
+
+    if apps.is_installed(_SEOOBJECT_APP) and not apps.is_installed("django.contrib.contenttypes"):
+        return [
+            checks.Error(
+                "seo_suite.contrib.seoobject requires django.contrib.contenttypes.",
+                hint="Add 'django.contrib.contenttypes' to INSTALLED_APPS.",
+                id="seo_suite.E005",
+            )
+        ]
+    return []
+
+
+def check_metadata_keys(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E006: ``DEFAULTS`` and ``SITE_DEFAULTS`` values may only use ``SeoMetadata`` field names."""
+    from .metadata import SeoMetadata
+
+    known = {f.name for f in fields(SeoMetadata)}
+    messages: list[checks.CheckMessage] = []
+
+    def inspect(label: str, value: Any) -> None:
+        if not isinstance(value, dict):
+            return
+        unknown = sorted(str(key) for key in value if key not in known)
+        if unknown:
+            messages.append(
+                checks.Error(
+                    f"{label} has keys that are not SeoMetadata fields: {', '.join(unknown)}.",
+                    hint=f"Valid keys: {', '.join(sorted(known))}.",
+                    id="seo_suite.E006",
+                )
+            )
+
+    inspect("SEO_SUITE['DEFAULTS']", _raw("DEFAULTS"))
+    site_defaults = _raw("SITE_DEFAULTS")
+    if isinstance(site_defaults, dict):
+        for site_id, value in site_defaults.items():
+            inspect(f"SEO_SUITE['SITE_DEFAULTS'][{site_id!r}]", value)
+    return messages
+
+
+def check_context_processor(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W001: a DjangoTemplates engine should use the ``seo`` context processor."""
+    from django.conf import settings
+
+    engines = [
+        engine
+        for engine in getattr(settings, "TEMPLATES", []) or []
+        if isinstance(engine, dict) and engine.get("BACKEND") == _DJANGO_TEMPLATES
+    ]
+    if not engines:
+        return []  # no Django template engine: nothing to wire the processor into
+    for engine in engines:
+        processors = (engine.get("OPTIONS") or {}).get("context_processors") or []
+        if _CONTEXT_PROCESSOR in processors:
+            return []
+    return [
+        checks.Warning(
+            f"No DjangoTemplates engine lists {_CONTEXT_PROCESSOR!r} in its context processors.",
+            hint="Without it, pages whose view does not use SeoViewMixin get no 'seo' template variable. "
+            f"Add {_CONTEXT_PROCESSOR!r} to TEMPLATES[...]['OPTIONS']['context_processors'].",
+            id="seo_suite.W001",
+        )
+    ]
+
+
+def check_unknown_settings(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W004: every key in ``settings.SEO_SUITE`` should be a known setting."""
+    from django.conf import settings
+
+    from .conf import DEFAULTS
+
+    user = getattr(settings, "SEO_SUITE", None) or {}
+    if not isinstance(user, dict):
+        return []
+    unknown = sorted(str(key) for key in user if key not in DEFAULTS)
+    if not unknown:
+        return []
+    return [
+        checks.Warning(
+            f"SEO_SUITE has unknown keys: {', '.join(unknown)}.",
+            hint=f"These are ignored and are likely typos. Known keys: {', '.join(sorted(DEFAULTS))}.",
+            id="seo_suite.W004",
+        )
+    ]
+
+
+def check_default_schema_profiles(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W005: ``DEFAULT_SCHEMA_PROFILES`` keys must be registered schema profiles."""
+    from .schema.registry import schema_registry
+
+    keys = _raw("DEFAULT_SCHEMA_PROFILES") or []
+    if isinstance(keys, str):
+        keys = [keys]
+    try:
+        unknown = [key for key in keys if key not in schema_registry]
+    except TypeError:
+        unknown = [keys]
+    if not unknown:
+        return []
+    return [
+        checks.Warning(
+            f"SEO_SUITE['DEFAULT_SCHEMA_PROFILES'] has unregistered profile keys: "
+            f"{', '.join(map(repr, unknown))}.",
+            hint=f"Registered keys: {', '.join(schema_registry.keys())}.",
+            id="seo_suite.W005",
+        )
+    ]
+
+
+ALL_CHECKS = (
+    check_resolver_class,
+    check_callables,
+    check_cache_backend,
+    check_object_models,
+    check_contenttypes,
+    check_metadata_keys,
+    check_context_processor,
+    check_unknown_settings,
+    check_default_schema_profiles,
+)
+
+
+def register_checks() -> None:
+    """Register every check under the ``seo_suite`` tag (called from ``AppConfig.ready``)."""
+    for check in ALL_CHECKS:
+        checks.register(check, TAG)

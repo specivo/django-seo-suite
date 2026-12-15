@@ -196,24 +196,37 @@ version is active, the view serves `SEO_SUITE["ROBOTS_TXT_FALLBACK"]`;
 
 ## Extending the suite (public contract)
 
-These are versioned, stable APIs an extension package may rely on:
+These are versioned, stable APIs that your own code or an extension package may rely on:
 
 - **Registries** — `provider_registry.register(provider, priority=…)`,
   `renderer_registry.register(name, callable)`.
 - **Swappable classes** — `SEO_SUITE["RESOLVER_CLASS"]`, `["JSONLD_SERIALIZER"]`.
-- **Signals** — `seo_metadata_resolved` (mutation allowed), `seo_cache_invalidate`,
-  `seo_head_rendering`.
+  `Resolver` builds each layer in its own hook (`get_global_layer`,
+  `get_site_layer`, `get_provider_layers`, `get_object_layer`, `get_view_layer`),
+  so a subclass can replace one layer.
+- **Signals** — `seo_metadata_resolved` (receivers may change the metadata, e.g.
+  `metadata.title = …`), `seo_cache_invalidate`, `seo_head_rendering`. A receiver
+  or head renderer that raises is logged and skipped; the page still renders.
 - **Schema profiles** — `schema_registry.register(profile)` with namespaced keys.
-- **Abstract models** — `AbstractSeoPath`, `AbstractSeoObject`, `SeoColumnsMixin`.
+- **Abstract models** — `AbstractSeoPath`, `AbstractSeoObject`, `AbstractSeoColumns`,
+  `SeoColumnsMixin`.
 - **Autodiscovery** — ship a top-level `seo_extensions.py` (imported at startup)
-  or publish an entry point in the `seo_suite.extensions` group.
+  or publish an entry point in the `seo_suite.extensions` group (target: a module
+  or a zero-argument function).
 - **Templates** — override any `templates/seo_suite/*` partial.
 
-Everything imports from one surface:
+Everything imports from one surface, `seo_suite.extension` (see its `__all__`):
 
 ```python
 # my_extension/seo_extensions.py
-from seo_suite.extension import PRECEDENCE_PATH, Provider, SeoMetadata, provider_registry
+from seo_suite.extension import (
+    PRECEDENCE_PATH,
+    Provider,
+    SchemaProfile,
+    SeoMetadata,
+    provider_registry,
+    schema_registry,
+)
 
 class MyProvider(Provider):
     priority = 35
@@ -221,6 +234,16 @@ class MyProvider(Provider):
         return SeoMetadata.partial(meta_description="…")
 
 provider_registry.register(MyProvider())
+```
+
+```python
+# my_extension/models.py (model base classes load lazily, after app setup)
+from django.db import models
+
+from seo_suite.extension import AbstractSeoPath
+
+class CampaignPath(AbstractSeoPath):
+    campaign = models.CharField(max_length=50)
 ```
 
 ## Development

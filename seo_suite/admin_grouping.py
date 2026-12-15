@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import functools
 
-SECTION_NAME = "SEO Suite"
+from django.utils.translation import gettext_lazy as _
+
+SECTION_NAME = _("SEO Suite")
 _PRIMARY_LABEL = "seo_suite"
 
 

@@ -1,8 +1,8 @@
 """JSON-LD serialization + the schema-profile registry.
 
 The free profile *library* lives in :mod:`seo_suite.schema.profiles` and is
-registered on import. Extension packages register additional (namespaced)
-profiles, e.g. ``pro:Product``.
+registered on import. Extensions register additional (namespaced) profiles,
+e.g. ``shop:Product``.
 """
 
 from __future__ import annotations
@@ -22,6 +22,15 @@ __all__ = [
 ]
 
 
+def _escape_for_script(raw: str) -> str:
+    """Replace ``<``, ``>`` and ``&`` with their JSON unicode escapes.
+
+    In serialized JSON these characters can only occur inside string literals,
+    where the ``\\uXXXX`` form is equivalent, so the result is still the same JSON.
+    """
+    return raw.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
 def default_serializer(data) -> SafeString:
     """Serialize one JSON-LD dict to a string safe to embed in <script>.
 
@@ -29,19 +38,32 @@ def default_serializer(data) -> SafeString:
     user data cannot break out of the script element.
     """
     raw = json.dumps(data, ensure_ascii=False, sort_keys=False, default=str)
-    raw = raw.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    return mark_safe(raw)  # noqa: S308 - escaped above
+    return mark_safe(_escape_for_script(raw))  # noqa: S308 - escaped above
 
 
 def render_jsonld_blocks(jsonld_list) -> list[SafeString]:
-    """Serialize each JSON-LD dict using the configured serializer."""
+    """Serialize each JSON-LD dict using the configured ``JSONLD_SERIALIZER``.
+
+    Serializer contract: ``serializer(data: dict) -> str``, returning JSON text
+    for one block.
+
+    * If it returns a ``SafeString`` (``mark_safe``), the text is inserted into
+      the ``<script>`` element exactly as returned; the serializer is then
+      responsible for escaping ``<``, ``>`` and ``&``.
+    * If it returns a plain ``str`` (for example ``json.dumps(data)``), the same
+      escaping as ``default_serializer`` is applied here and the result is marked
+      safe, so the template does not HTML-escape it into ``&quot;``.
+    """
     from ..conf import get_settings
 
     serializer = get_settings()["JSONLD_SERIALIZER"]
     blocks = []
     for item in jsonld_list or []:
         if item:
-            blocks.append(serializer(item))
+            out = serializer(item)
+            if not isinstance(out, SafeString):
+                out = mark_safe(_escape_for_script(str(out)))  # noqa: S308 - escaped above
+            blocks.append(out)
     return blocks
 
 

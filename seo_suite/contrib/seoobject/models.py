@@ -7,35 +7,19 @@ allowlist, so no ContentType query happens for ordinary objects.
 
 from __future__ import annotations
 
-from django.contrib.contenttypes.fields import GenericForeignKey
-from django.contrib.contenttypes.models import ContentType
 from django.db import models
+from django.utils.translation import gettext_lazy as _
 
-from ..base import AbstractSeoColumns
+from .abstract import AbstractSeoObject
 
-
-class AbstractSeoObject(AbstractSeoColumns):
-    """Reusable base; extend it in your own app to add columns/behavior."""
-
-    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
-    object_id = models.PositiveIntegerField(db_index=True)
-    content_object = GenericForeignKey("content_type", "object_id")
-
-    site_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
-    language = models.CharField(max_length=10, blank=True)
-
-    class Meta:
-        abstract = True
-
-    def __str__(self) -> str:
-        return f"SEO for {self.content_type}#{self.object_id}"
+__all__ = ["AbstractSeoObject", "SeoObject"]
 
 
 class SeoObject(AbstractSeoObject):
     class Meta:
         app_label = "seo_suite_seoobject"
-        verbose_name = "SEO object rule"
-        verbose_name_plural = "SEO object rules"
+        verbose_name = _("SEO object rule")
+        verbose_name_plural = _("SEO object rules")
         constraints = [
             models.UniqueConstraint(
                 fields=["content_type", "object_id", "site_id", "language"],

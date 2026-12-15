@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from django.db import models, transaction
 from django.utils import timezone
+from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
 
 from .conf import get_settings
 
@@ -27,21 +29,21 @@ class RobotsTxt(models.Model):
     """
 
     version = models.PositiveIntegerField(
-        default=1, editable=False, help_text="Per-site version number, assigned automatically."
+        default=1, editable=False, help_text=_("Per-site version number, assigned automatically.")
     )
-    content = models.TextField(blank=True, help_text="The robots.txt body.")
-    is_active = models.BooleanField(default=False, db_index=True, help_text="The version currently served.")
+    content = models.TextField(blank=True, help_text=_("The robots.txt body."))
+    is_active = models.BooleanField(default=False, db_index=True, help_text=_("The version currently served."))
     site_id = models.PositiveIntegerField(
         null=True,
         blank=True,
         db_index=True,
-        help_text="Leave blank to apply to all sites.",
+        help_text=_("Leave blank to apply to all sites."),
     )
-    label = models.CharField(max_length=255, blank=True, help_text="Short name, e.g. 'Block /staging'.")
-    note = models.TextField(blank=True, help_text="Why this change was made (shown in history).")
-    created_by = models.CharField(max_length=150, blank=True, help_text="Username of who created this version.")
+    label = models.CharField(max_length=255, blank=True, help_text=_("Short name, e.g. 'Block /staging'."))
+    note = models.TextField(blank=True, help_text=_("Why this change was made (shown in history)."))
+    created_by = models.CharField(max_length=150, blank=True, help_text=_("Username of who created this version."))
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
-    activated_at = models.DateTimeField(null=True, blank=True, help_text="When this version was made live.")
+    activated_at = models.DateTimeField(null=True, blank=True, help_text=_("When this version was made live."))
     # Enforces "one active per site" at the DB level: NULL for inactive rows (many
     # allowed), a per-scope value for the single active row. Maintained by save().
     # null=True is required (not blank ""): the unique constraint must treat
@@ -50,8 +52,8 @@ class RobotsTxt(models.Model):
 
     class Meta:
         app_label = "seo_suite"
-        verbose_name = "robots.txt version"
-        verbose_name_plural = "robots.txt versions"
+        verbose_name = _("robots.txt version")
+        verbose_name_plural = _("robots.txt versions")
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["site_id", "is_active"])]
         constraints = [
@@ -62,9 +64,13 @@ class RobotsTxt(models.Model):
         ]
 
     def __str__(self) -> str:
-        scope = f"site {self.site_id}" if self.site_id is not None else "all sites"
-        state = "active" if self.is_active else "inactive"
-        return f"robots.txt v{self.version} ({scope}, {state})"
+        scope = gettext("site %(id)s") % {"id": self.site_id} if self.site_id is not None else gettext("all sites")
+        state = gettext("active") if self.is_active else gettext("inactive")
+        return gettext("robots.txt v%(version)s (%(scope)s, %(state)s)") % {
+            "version": self.version,
+            "scope": scope,
+            "state": state,
+        }
 
     def save(self, *args, **kwargs):
         if self._state.adding and not kwargs.pop("_keep_version", False):
