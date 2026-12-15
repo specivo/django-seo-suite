@@ -84,7 +84,7 @@ class TestToDataSchema:
         assert data["full_title"] == "Hello | Site"
         assert data["h1"] == "Hello H1"
         assert data["description"] == "About hello"
-        assert data["robots"] == "index, follow"
+        assert data["robots"] == "index,follow"
         assert data["noindex"] is False
         assert data["canonical"] == "https://example.com/hello/"
         assert data["hreflang"] == [
@@ -675,7 +675,7 @@ class TestViewPartial:
         data = _get(client, "/plain/").json()
         assert data["partial"] is True
         assert data["title"] is None  # the view layer is not used without the hook
-        assert data["robots"] == "index, follow"
+        assert data["robots"] == "index,follow"
         assert "dispatch" not in seen
 
     def test_function_view_is_partial(self, client):

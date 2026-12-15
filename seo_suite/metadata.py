@@ -40,6 +40,7 @@ from typing import Any, NamedTuple
 
 from django.utils.functional import Promise
 
+from .conf import get_settings
 from .robots import RobotsDirectives, _normalised_text
 
 logger = logging.getLogger("seo_suite")
@@ -160,8 +161,10 @@ class SeoMetadata:
         * absolutizes ``canonical_url`` and the final ``og['image']``,
           ``og['url']`` and ``twitter['image']`` via the optional
           ``canonicalizer`` (non-string and ``data:`` values are left alone),
-        * normalises ``robots`` (a string, dict or ``RobotsDirectives``) to its
-          serialised string (``"index,follow"`` -> ``"index, follow"``),
+        * turns ``robots`` into a string: a dict or ``RobotsDirectives`` is
+          serialised; a string is kept as written unless
+          ``SEO_SUITE["ROBOTS_NORMALISE"]`` is on (``"index,follow"`` ->
+          ``"index, follow"``),
         * converts remaining UNSET scalars to ``None`` and lists/dicts to empty.
         """
         title = _clean(self.title)
@@ -206,10 +209,13 @@ def _clean(value: Any) -> Any:
 
 
 def _finalize_robots(value: Any) -> str | None:
-    """The normalised robots string; ``UNSET`` and ``None`` give ``None``, ``""`` stays ``""``.
+    """The robots string; ``UNSET`` and ``None`` give ``None``, ``""`` stays ``""``.
 
-    A value of an unsupported type is logged and dropped (``None``): bad data
-    must not break the page.
+    A string is returned as written, so an upgrade renders every stored value
+    exactly as before; with ``SEO_SUITE["ROBOTS_NORMALISE"]`` it is normalised
+    (``"index,follow"`` -> ``"index, follow"``). A dict or a ``RobotsDirectives``
+    is always serialised. A value of an unsupported type is logged and dropped
+    (``None``): bad data must not break the page.
     """
     if value is UNSET or value is None:
         return None
@@ -217,7 +223,9 @@ def _finalize_robots(value: Any) -> str | None:
         value = str(value)  # a lazy translation
     try:
         if isinstance(value, str):
-            return _normalised_text(value) if value else ""
+            if not value or not get_settings()["ROBOTS_NORMALISE"]:
+                return value
+            return _normalised_text(value)
         return RobotsDirectives.from_value(value).serialise()
     except TypeError:
         logger.warning("Ignoring robots value of unsupported type %s", type(value).__name__)
@@ -367,9 +375,10 @@ class FinalizedSeoMetadata:
     ``metadata.title = ...``). That is safe for the resolution cache: the signal
     fires after the cache step, and cache backends hand back a fresh copy.
 
-    ``robots`` is the normalised string (or ``None`` / ``""``). A receiver may
-    assign a string, a dict or a ``RobotsDirectives``: ``BaseResolver.resolve``
-    normalises it after the signal (:meth:`normalise_robots`).
+    ``robots`` is a string (or ``None`` / ``""``): as written, or normalised
+    with ``SEO_SUITE["ROBOTS_NORMALISE"]``. A receiver may assign a string, a
+    dict or a ``RobotsDirectives``: ``BaseResolver.resolve`` turns it into a
+    string after the signal (:meth:`normalise_robots`).
     ``robots_directives`` gives the parsed value.
     """
 
@@ -387,8 +396,9 @@ class FinalizedSeoMetadata:
     extra_head: list
 
     def normalise_robots(self) -> None:
-        """Write ``robots`` back in its normalised form (after a receiver assigned a dict, a
-        ``RobotsDirectives`` or an un-normalised string). ``BaseResolver.resolve`` calls it."""
+        """Write ``robots`` back as a string (after a receiver assigned a dict or a
+        ``RobotsDirectives``); a string is normalised only with ``ROBOTS_NORMALISE``.
+        ``BaseResolver.resolve`` calls it."""
         self.robots = _finalize_robots(self.robots)
 
     @property

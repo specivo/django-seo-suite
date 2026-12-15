@@ -1,0 +1,409 @@
+{
+ "package_version": "0.4.0",
+ "responses": {
+  "model-page": {
+   "body": "<!DOCTYPE html>\n<html><head><title>About | Example</title>\n<meta name=\"description\" content=\"About us.\">\n<meta name=\"robots\" content=\"index,follow\">\n<link rel=\"canonical\" href=\"https://testserver/pages/about/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"About\">\n<meta property=\"og:description\" content=\"About us.\">\n<meta property=\"og:url\" content=\"https://testserver/pages/about/\">\n<meta name=\"twitter:title\" content=\"About\">\n<meta name=\"twitter:description\" content=\"About us.\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>About</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "model-post-jsonld": {
+   "body": "<!DOCTYPE html>\n<html><head><title>A post | Example</title>\n<meta name=\"robots\" content=\"index,follow\">\n<link rel=\"canonical\" href=\"https://testserver/posts/a-post/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"A post\">\n<meta property=\"og:url\" content=\"https://testserver/posts/a-post/\">\n<meta name=\"twitter:title\" content=\"A post\">\n<meta name=\"twitter:card\" content=\"summary\">\n<script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \"Article\", \"headline\": \"A post\", \"author\": {\"@type\": \"Person\", \"name\": \"Ada Writer\"}, \"mainEntityOfPage\": \"https://testserver/posts/a-post/\"}</script>\n</head><body><h1>A post</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "model-product-full": {
+   "body": "<!DOCTYPE html>\n<html><head><title>Full product | Example</title>\n<meta name=\"description\" content=\"Every column set, with &quot;quotes&quot; &amp; &lt;brackets&gt;.\">\n<meta name=\"keywords\" content=\"product, full\">\n<meta name=\"robots\" content=\"index,follow,max-image-preview:large\">\n<link rel=\"canonical\" href=\"https://testserver/products/full/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:image\" content=\"https://testserver/media/full.png\">\n<meta property=\"og:title\" content=\"Full product\">\n<meta property=\"og:description\" content=\"Every column set, with &quot;quotes&quot; &amp; &lt;brackets&gt;.\">\n<meta property=\"og:url\" content=\"https://testserver/products/full/\">\n<meta name=\"twitter:image\" content=\"https://testserver/media/full.png\">\n<meta name=\"twitter:title\" content=\"Full product\">\n<meta name=\"twitter:description\" content=\"Every column set, with &quot;quotes&quot; &amp; &lt;brackets&gt;.\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n</head><body><h1>full</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "not-found": {
+   "body": "<!DOCTYPE html>\n<html><head><meta name=\"robots\" content=\"index,follow\">\n<meta property=\"og:type\" content=\"website\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>not found</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 404
+  },
+  "odd-robots-all": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-all | Example</title>\n<meta name=\"robots\" content=\"all\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-all/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-all\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-all/\">\n<meta name=\"twitter:title\" content=\"robots-all\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-all</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-empty-items": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-empty-items | Example</title>\n<meta name=\"robots\" content=\"noindex,,follow,\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-empty-items/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-empty-items\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-empty-items/\">\n<meta name=\"twitter:title\" content=\"robots-empty-items\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-empty-items</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-legacy": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-legacy | Example</title>\n<meta name=\"robots\" content=\"noodp,noydir\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-legacy/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-legacy\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-legacy/\">\n<meta name=\"twitter:title\" content=\"robots-legacy\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-legacy</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-mixed": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-mixed | Example</title>\n<meta name=\"robots\" content=\"index, follow, NOODP\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-mixed/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-mixed\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-mixed/\">\n<meta name=\"twitter:title\" content=\"robots-mixed\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-mixed</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-none": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-none | Example</title>\n<meta name=\"robots\" content=\"none\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-none/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-none\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-none/\">\n<meta name=\"twitter:title\" content=\"robots-none\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-none</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-order": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-order | Example</title>\n<meta name=\"robots\" content=\"follow,index\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-order/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-order\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-order/\">\n<meta name=\"twitter:title\" content=\"robots-order\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-order</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-semicolon": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-semicolon | Example</title>\n<meta name=\"robots\" content=\"index;follow\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-semicolon/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-semicolon\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-semicolon/\">\n<meta name=\"twitter:title\" content=\"robots-semicolon\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-semicolon</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-spaces": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-spaces | Example</title>\n<meta name=\"robots\" content=\"  noarchive ,nosnippet  \">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-spaces/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-spaces\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-spaces/\">\n<meta name=\"twitter:title\" content=\"robots-spaces\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-spaces</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-unavailable": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-unavailable | Example</title>\n<meta name=\"robots\" content=\"unavailable_after: 2030-01-01\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-unavailable/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-unavailable\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-unavailable/\">\n<meta name=\"twitter:title\" content=\"robots-unavailable\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-unavailable</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-unknown": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-unknown | Example</title>\n<meta name=\"robots\" content=\"noindex,unknown-token\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-unknown/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-unknown\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-unknown/\">\n<meta name=\"twitter:title\" content=\"robots-unknown\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-unknown</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-upper": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-upper | Example</title>\n<meta name=\"robots\" content=\"NOINDEX,NOFOLLOW\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-upper/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-upper\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-upper/\">\n<meta name=\"twitter:title\" content=\"robots-upper\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-upper</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "odd-robots-values": {
+   "body": "<!DOCTYPE html>\n<html><head><title>robots-values | Example</title>\n<meta name=\"robots\" content=\"max-snippet:50,max-image-preview:large,max-video-preview:-1\">\n<link rel=\"canonical\" href=\"https://testserver/products/robots-values/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"robots-values\">\n<meta property=\"og:url\" content=\"https://testserver/products/robots-values/\">\n<meta name=\"twitter:title\" content=\"robots-values\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>robots-values</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "path-rule-every-field": {
+   "body": "<!DOCTYPE html>\n<html><head><title>Path rule page | Example</title>\n<meta name=\"description\" content=\"Set by a path rule.\">\n<meta name=\"keywords\" content=\"path, rule\">\n<meta name=\"robots\" content=\"index,follow,max-snippet:-1\">\n<link rel=\"canonical\" href=\"https://example.com/path-rule/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:image\" content=\"https://cdn.example/path.png\">\n<meta property=\"og:title\" content=\"Path rule page\">\n<meta property=\"og:description\" content=\"Set by a path rule.\">\n<meta property=\"og:url\" content=\"https://example.com/path-rule/\">\n<meta name=\"twitter:image\" content=\"https://cdn.example/path.png\">\n<meta name=\"twitter:title\" content=\"Path rule page\">\n<meta name=\"twitter:description\" content=\"Set by a path rule.\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \"Thing\", \"name\": \"Path rule\"}</script>\n</head><body><h1>path rule</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "path-rule-odd-robots": {
+   "body": "<!DOCTYPE html>\n<html><head><meta name=\"robots\" content=\"Index,NoFollow,noydir\">\n<meta property=\"og:type\" content=\"website\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>path rule</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "plain-page": {
+   "body": "<!DOCTYPE html>\n<html><head><title>Plain</title></head><body>/plain-page/</body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  },
+  "plain-text": {
+   "body": "plain text\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/plain"
+    ]
+   ],
+   "status": 200
+  },
+  "robots-txt-fallback": {
+   "body": "User-agent: *\nAllow: /\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/plain"
+    ]
+   ],
+   "status": 200
+  },
+  "robots-txt-stored": {
+   "body": "User-agent: *\nDisallow: /private/\n\nUser-agent: GPTBot\nDisallow: /\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/plain"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-canonical": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n<url><loc>http://example.com/items/same-host/</loc></url><url><loc>http://example.com/items/other-host/</loc></url><url><loc>http://example.com/items/moved/</loc></url>\n</urlset>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-dated": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n<url><loc>http://example.com/items/datetime/</loc><lastmod>2024-05-01</lastmod></url><url><loc>http://example.com/items/future/</loc><lastmod>2998-12-31</lastmod></url>\n</urlset>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "Last-Modified",
+     "Tue, 01 Jan 2999 00:00:00 GMT"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-dates": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n<url><loc>http://example.com/items/date/</loc><lastmod>2024-06-01</lastmod></url><url><loc>http://example.com/items/later-date/</loc><lastmod>2024-07-02</lastmod></url>\n</urlset>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "Last-Modified",
+     "Tue, 02 Jul 2024 00:00:00 GMT"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-i18n": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n<url><loc>http://example.com/en/item/first/</loc><xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"http://example.com/en/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"ru\" href=\"http://example.com/ru/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"th\" href=\"http://example.com/th/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"http://example.com/item/first/\"/></url><url><loc>http://example.com/ru/item/first/</loc><xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"http://example.com/en/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"ru\" href=\"http://example.com/ru/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"th\" href=\"http://example.com/th/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"http://example.com/item/first/\"/></url><url><loc>http://example.com/th/item/first/</loc><xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"http://example.com/en/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"ru\" href=\"http://example.com/ru/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"th\" href=\"http://example.com/th/item/first/\"/><xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"http://example.com/item/first/\"/></url><url><loc>http://example.com/en/item/second/</loc><xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"http://example.com/en/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"ru\" href=\"http://example.com/ru/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"th\" href=\"http://example.com/th/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"http://example.com/item/second/\"/></url><url><loc>http://example.com/ru/item/second/</loc><xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"http://example.com/en/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"ru\" href=\"http://example.com/ru/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"th\" href=\"http://example.com/th/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"http://example.com/item/second/\"/></url><url><loc>http://example.com/th/item/second/</loc><xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"http://example.com/en/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"ru\" href=\"http://example.com/ru/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"th\" href=\"http://example.com/th/item/second/\"/><xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"http://example.com/item/second/\"/></url>\n</urlset>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-index": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n<sitemap><loc>http://example.com/sitemap-products.xml</loc></sitemap><sitemap><loc>http://example.com/sitemap-products.xml?p=2</loc></sitemap><sitemap><loc>http://example.com/sitemap-pages.xml</loc></sitemap><sitemap><loc>http://example.com/sitemap-dated.xml</loc><lastmod>2998-12-31T18:00:00-06:00</lastmod></sitemap><sitemap><loc>http://example.com/sitemap-dates.xml</loc><lastmod>2024-07-02</lastmod></sitemap><sitemap><loc>http://example.com/sitemap-partial.xml</loc></sitemap><sitemap><loc>http://example.com/sitemap-canonical.xml</loc></sitemap><sitemap><loc>http://example.com/sitemap-i18n.xml</loc></sitemap>\n</sitemapindex>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-pages": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n<url><loc>http://example.com/pages/about/</loc></url><url><loc>http://example.com/pages/contact/</loc></url>\n</urlset>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-partial": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n<url><loc>http://example.com/items/with-date/</loc><lastmod>2024-03-01</lastmod></url><url><loc>http://example.com/items/without-date/</loc></url>\n</urlset>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-products-p-text": {
+   "body": "<!DOCTYPE html>\n<html><head><meta name=\"robots\" content=\"index,follow\">\n<meta property=\"og:type\" content=\"website\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>not found</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 404
+  },
+  "sitemap-products-p1": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n<url><loc>http://example.com/products/a/</loc></url><url><loc>http://example.com/products/café/</loc></url><url><loc>http://example.com/products/a/</loc></url>\n</urlset>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-products-p2": {
+   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n<url><loc>http://example.com/products/h/?ref=x</loc></url><url><loc>http://example.com/products/i/</loc></url>\n</urlset>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "application/xml"
+    ],
+    [
+     "X-Robots-Tag",
+     "noindex, noodp, noarchive"
+    ]
+   ],
+   "status": 200
+  },
+  "sitemap-products-p3": {
+   "body": "<!DOCTYPE html>\n<html><head><meta name=\"robots\" content=\"index,follow\">\n<meta property=\"og:type\" content=\"website\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>not found</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 404
+  },
+  "sitemap-products-p99": {
+   "body": "<!DOCTYPE html>\n<html><head><meta name=\"robots\" content=\"index,follow\">\n<meta property=\"og:type\" content=\"website\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>not found</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 404
+  },
+  "sitemap-unknown-section": {
+   "body": "<!DOCTYPE html>\n<html><head><meta name=\"robots\" content=\"index,follow\">\n<meta property=\"og:type\" content=\"website\">\n<meta name=\"twitter:card\" content=\"summary\">\n</head><body><h1>not found</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 404
+  },
+  "view-every-field": {
+   "body": "<!DOCTYPE html>\n<html><head><title>View page — View</title>\n<meta name=\"description\" content=\"A view with every field &amp; a &lt;tag&gt;.\">\n<meta name=\"keywords\" content=\"view, fields\">\n<meta name=\"robots\" content=\"noarchive,max-snippet:120\">\n<link rel=\"canonical\" href=\"https://testserver/view/\">\n<link rel=\"alternate\" hreflang=\"en\" href=\"/en/view/\">\n<link rel=\"alternate\" hreflang=\"x-default\" href=\"/view/\">\n<meta property=\"og:type\" content=\"article\">\n<meta property=\"og:site_name\" content=\"Example\">\n<meta property=\"og:locale\" content=\"en_US\">\n<meta property=\"og:image\" content=\"https://testserver/media/view.png\">\n<meta property=\"og:title\" content=\"View page\">\n<meta property=\"og:description\" content=\"A view with every field &amp; a &lt;tag&gt;.\">\n<meta property=\"og:url\" content=\"https://testserver/view/\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"twitter:site\" content=\"@example\">\n<meta name=\"twitter:image\" content=\"https://testserver/media/view.png\">\n<meta name=\"twitter:title\" content=\"View page\">\n<meta name=\"twitter:description\" content=\"A view with every field &amp; a &lt;tag&gt;.\">\n<script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \"WebPage\"}</script>\n<script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \"Thing\", \"name\": \"View page\"}</script>\n&lt;link rel=&quot;preconnect&quot; href=&quot;https://cdn.example&quot;&gt;\n</head><body><h1>view</h1></body></html>\n",
+   "headers": [
+    [
+     "Content-Type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "status": 200
+  }
+ }
+}

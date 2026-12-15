@@ -1,7 +1,8 @@
 """``lastmod`` values: which field they come from and how they are written.
 
-Search engines use ``lastmod`` only while it stays accurate, so a value is
-cleaned before it is written:
+Search engines use ``lastmod`` only while it stays accurate. With
+``SeoSitemap.lastmod_cleanup`` (off by default, so an upgrade writes the values
+0.4.0 wrote) a value is cleaned before it is written:
 
 * a naive datetime is made aware in the default time zone;
 * microseconds are dropped (``2026-01-01T10:00:00+00:00``, written with ``date:"c"``);
@@ -15,7 +16,7 @@ import datetime
 
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
-from django.db.models import Max
+from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 #: Field names tried, in order, when ``SeoSitemap.lastmod_field`` is left to the default.
@@ -60,17 +61,23 @@ def clean_lastmod(value, now: datetime.datetime | None = None):
 
 
 def comparable(value) -> datetime.datetime:
-    """A cleaned value as an aware datetime, so dates and datetimes can be compared."""
-    if isinstance(value, datetime.datetime):
-        return value
-    return datetime.datetime.combine(value, datetime.time.min, tzinfo=timezone.get_default_timezone())
+    """``value`` as an aware datetime, so dates, naive and aware datetimes can be compared."""
+    if not isinstance(value, datetime.datetime):
+        value = datetime.datetime.combine(value, datetime.time.min)
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, timezone.get_default_timezone())
+    return value
 
 
 def latest(values):
-    """The latest of cleaned values, or ``None`` when one is missing (the protocol's "all or nothing")."""
+    """The latest of the values, or ``None`` when one is missing (the protocol's "all or nothing").
+
+    Raw values (``lastmod_cleanup`` off) may mix dates with naive and aware
+    datetimes; a value that is not a date gives ``None``, as in Django.
+    """
     best = None
     for value in values:
-        if value is None:
+        if value is None or not isinstance(value, datetime.date):
             return None
         if best is None or comparable(value) > comparable(best):
             best = value
@@ -85,8 +92,16 @@ def lastmod_cutoff(model, field: str):
     return timezone.localtime(now, timezone.get_default_timezone()).date(), now
 
 
-def latest_in_queryset(queryset, field: str):
-    """``MAX(field)`` over ``queryset``, future values excluded, cleaned. One query."""
+def latest_in_queryset(queryset, field: str, *, cleanup: bool = True):
+    """``MAX(field)`` over ``queryset``. One query.
+
+    ``cleanup``: future values are excluded and the result is cleaned. Without
+    it the raw maximum is returned, or ``None`` when a row has no value (the
+    rule of Django's ``Sitemap.get_latest_lastmod``).
+    """
+    if not cleanup:
+        row = queryset.aggregate(latest=Max(field), missing=Count("pk", filter=Q(**{f"{field}__isnull": True})))
+        return None if row["missing"] else row["latest"]
     cutoff, now = lastmod_cutoff(queryset.model, field)
     value = queryset.filter(**{f"{field}__lte": cutoff}).aggregate(latest=Max(field))["latest"]
     return clean_lastmod(value, now)

@@ -11,8 +11,8 @@ site, ``SeoPath``, ``SeoObject``, extension providers and the object's own
   is false; the item's ``get_absolute_url()`` (before resolution; items without
   one are not matched) matches ``SEO_SUITE["SITEMAP_EXCLUDE"]``; the resolved
   ``robots`` says ``noindex`` (``exclude_noindex``); the canonical is on another
-  host than the sitemap's domain (``exclude_cross_host_canonical``). A ``<loc>``
-  is listed once per page.
+  host than the sitemap's domain (``exclude_cross_host_canonical``, off by
+  default). With ``location_cleanup`` a ``<loc>`` is listed once per page.
 * Pages are cut from the raw ``items()``; the filters run per page, so a page
   may list fewer than ``limit`` URLs. Before resolving, every provider's
   ``prefetch`` reads the page's rules in a few batched queries.
@@ -21,8 +21,13 @@ site, ``SeoPath``, ``SeoObject``, extension providers and the object's own
   instance list the right URLs. Django's own views still read
   ``latest_lastmod`` from the instance afterwards (their ``Last-Modified``);
   the package's views use a new instance per request.
-* ``lastmod`` comes from ``lastmod_field`` and is written with time and offset;
-  future values are dropped. ``get_latest_lastmod()`` is one ``MAX()`` query.
+* ``lastmod`` comes from ``lastmod_field``. With ``lastmod_cleanup`` future
+  values are dropped; off (the default) they are written as returned, as in
+  0.4.0. ``get_latest_lastmod()`` is one ``MAX()`` query for a model field.
+* Defaults keep an upgrade from 0.4.0 quiet: ``limit`` is Django's 50,000
+  (``SEO_SUITE["SITEMAP_PAGE_SIZE"]`` changes it), ``image_fields`` is empty,
+  ``exclude_cross_host_canonical``, ``lastmod_cleanup`` and ``location_cleanup``
+  are off, and a queryset with ``Meta.ordering`` keeps that order.
 * The resolution runs without the cache, without the ``seo_metadata_resolved``
   signal and without building JSON-LD (``Context.extra["skip_schema"]``).
 * While the indexing guard is active for the sitemap's domain
@@ -123,17 +128,39 @@ class _Run:
 _RUN: ContextVar[_Run | None] = ContextVar("seo_suite_sitemap_run", default=None)
 
 
+def _lastmod_attributes(model) -> int:
+    """How many of :data:`LASTMOD_FIELD_NAMES` instances of ``model`` may carry (fields or not)."""
+    return sum(1 for name in LASTMOD_FIELD_NAMES if hasattr(model, name))
+
+
+def _django_latest(values):
+    """Django's ``Sitemap.get_latest_lastmod``: the maximum, or ``None`` if one is missing."""
+    try:
+        return max(values, default=None)
+    except TypeError:
+        return None
+
+
 class SeoSitemap(Sitemap):
     """Sitemap whose ``location`` is the object's resolved SEO canonical."""
-
-    #: URLs per page (Django: 50,000). With ``i18n`` a page holds ``limit // languages`` items.
-    limit = 10_000
 
     #: Leave out items whose resolved ``robots`` contains ``noindex`` (or ``none``).
     exclude_noindex = True
 
-    #: Leave out items whose resolved canonical is on another host than the sitemap.
-    exclude_cross_host_canonical = True
+    #: Leave out items whose resolved canonical is on another host than the sitemap. Off by
+    #: default: such an item is listed at its own location (``get_absolute_url``), as in 0.4.0.
+    exclude_cross_host_canonical = False
+
+    #: Clean ``lastmod`` values before they are written: drop values in the future, cut
+    #: microseconds and make naive datetimes aware. Off by default: values are written as
+    #: :meth:`lastmod` returns them, and the index's ``lastmod`` is set only when every item
+    #: has one, as Django does.
+    lastmod_cleanup = False
+
+    #: Clean the ``<loc>`` values of a page: a location two items share is listed once, and
+    #: a non-ASCII path taken from the canonical is percent-encoded (``/café/`` ->
+    #: ``/caf%C3%A9/``), as the protocol asks. Off by default: written as 0.4.0 wrote them.
+    location_cleanup = False
 
     #: Date or datetime field for ``lastmod`` and the index's ``MAX()``. ``AUTO``: the first
     #: of ``updated_at``, ``modified``, ``date_modified``, ``updated``, ``last_modified`` on
@@ -147,11 +174,33 @@ class SeoSitemap(Sitemap):
     #: Attributes of an item read by the default :meth:`images`: file fields (an empty
     #: file is skipped) or URL strings. Attributes the item lacks, relation fields (no
     #: query is made for them) and values of other types are ignored without a warning.
-    image_fields: Any = ("cover",)
+    #: Empty by default: images are listed only for the fields named here (``("cover",)``).
+    image_fields: Any = ()
 
     #: Lookups passed to ``prefetch_related_objects`` on the listed items of a page, once,
     #: before :meth:`images` runs (``("photos",)`` for a gallery). Empty: nothing is prefetched.
     entry_prefetch_related: Any = ()
+
+    @property
+    def limit(self) -> int:
+        """URLs per page: ``SEO_SUITE["SITEMAP_PAGE_SIZE"]``, else Django's 50,000 (as in 0.4.0).
+
+        A subclass may set ``limit = 10_000`` as a class attribute, or an instance
+        ``self.limit = 10_000``. With ``i18n`` a page holds ``limit // languages`` items.
+        """
+        from ..conf import get_settings
+        from .checks import valid_page_size
+
+        own = self.__dict__.get("_seo_limit")
+        if own is not None:
+            return own
+        size = get_settings()["SITEMAP_PAGE_SIZE"]
+        # A wrong value is reported by check E048 and ignored here.
+        return size if size is not None and valid_page_size(size) else Sitemap.limit
+
+    @limit.setter
+    def limit(self, value: int) -> None:
+        self.__dict__["_seo_limit"] = value
 
     # -- public hooks ----------------------------------------------------------
     def include_item(self, item) -> bool:
@@ -273,24 +322,27 @@ class SeoSitemap(Sitemap):
     def location(self, item):
         _item, metadata, known_path = self._seo_record(item)
         canonical = (metadata.canonical_url or None) if metadata is not None else None
-        if canonical:
-            parts = urlsplit(canonical)
-            run = self._seo_run()
-            domain = run.domain if run is not None else None
-            if not (parts.netloc and domain and parts.netloc.lower() != domain.lower()):
-                path = parts.path or "/"
-                return iri_to_uri(f"{path}?{parts.query}" if parts.query else path)
-            # A cross-domain canonical: don't rewrite it onto this domain.
+        location = self._seo_canonical_location(canonical) if canonical else None
+        if location is not None:
+            return location
         # The path read before resolution (no second get_absolute_url call).
         return known_path if known_path is not None else super().location(item)
 
+    def _seo_canonical_location(self, canonical: str) -> str | None:
+        """The canonical's path and query on this domain; ``None`` for a canonical on another host."""
+        parts = urlsplit(canonical)
+        run = self._seo_run()
+        domain = run.domain if run is not None else None
+        if parts.netloc and domain and parts.netloc.lower() != domain.lower():
+            return None  # a cross-domain canonical: don't rewrite it onto this domain
+        path = parts.path or "/"
+        location = f"{path}?{parts.query}" if parts.query else path
+        return iri_to_uri(location) if self.location_cleanup else location
+
     def lastmod(self, item):
-        field = self._seo_lastmod_field()
-        if field is not None:
-            return getattr(item, field, None)
         if self.lastmod_field is not AUTO:
-            return None
-        # Items that are not model instances of a queryset: the first set attribute.
+            return getattr(item, self.lastmod_field, None) if self.lastmod_field else None
+        # The first set attribute of LASTMOD_FIELD_NAMES, as 0.4.0 read it (fields or not).
         for attr in LASTMOD_FIELD_NAMES:
             value = getattr(item, attr, None)
             if value:
@@ -298,14 +350,27 @@ class SeoSitemap(Sitemap):
         return None
 
     def get_latest_lastmod(self):
-        """The section's latest ``lastmod``: one ``MAX()`` query, or ``None`` without a field."""
+        """The section's latest ``lastmod``, or ``None``; one query for a queryset with a field.
+
+        Without :attr:`lastmod_cleanup` it is ``None`` unless every item has a value
+        (Django's rule); with it, future values are left out first.
+        """
         source, _keyed = self._seo_source()
-        field = self._seo_lastmod_field()
         if isinstance(source, QuerySet):
-            return latest_in_queryset(source, field) if field else None
-        if self.lastmod_field is None:
+            field = self._seo_lastmod_query_field(source.model)
+            if field:
+                return latest_in_queryset(source, field, cleanup=self.lastmod_cleanup)
+            if not self._seo_lastmod_overridden() and (
+                self.lastmod_field is not AUTO or not _lastmod_attributes(source.model)
+            ):
+                return None
+        elif self.lastmod_field is None and not self._seo_lastmod_overridden():
             return None
-        return latest(clean_lastmod(self.lastmod(item)) for item in source)
+        # Django's way: lastmod() of every item.
+        values = (self.lastmod(item) for item in source)
+        if self.lastmod_cleanup:
+            return latest(clean_lastmod(value) for value in values)
+        return _django_latest(values)
 
     # -- pages and the index ---------------------------------------------------
     def _seo_pages(self) -> SectionPages:
@@ -315,7 +380,28 @@ class SeoSitemap(Sitemap):
         if not keyed:
             num_pages = Paginator(source, per_page).num_pages
             return SectionPages(num_pages, [self.get_latest_lastmod()] * num_pages, None)
-        return scan_pages(source, per_page, self._seo_lastmod_field())
+        field = self._seo_lastmod_query_field(source.model)
+        pages = scan_pages(source, per_page, field, cleanup=self.lastmod_cleanup)
+        if field is None and (self._seo_lastmod_overridden() or self.lastmod_field is AUTO):
+            # lastmod() can't be read in SQL: every page gets the section's value.
+            pages = SectionPages(pages.num_pages, [self.get_latest_lastmod()] * pages.num_pages, pages.bounds)
+        return pages
+
+    def _seo_lastmod_overridden(self) -> bool:
+        return type(self).lastmod is not SeoSitemap.lastmod
+
+    def _seo_lastmod_query_field(self, model) -> str | None:
+        """The field whose ``MAX`` equals the latest ``lastmod()``, or ``None`` when items must be read.
+
+        Not when a subclass overrides :meth:`lastmod`, nor, by default, when the model
+        has more than one of :data:`LASTMOD_FIELD_NAMES` (a missing value falls back).
+        """
+        if self._seo_lastmod_overridden():
+            return None
+        field = self._seo_lastmod_field()
+        if field and self.lastmod_field is AUTO and _lastmod_attributes(model) != 1:
+            return None
+        return field
 
     def _seo_source(self) -> tuple[Any, bool]:
         """``(items, keyed)``: the raw items in listing order, and whether they can be paged by key."""
@@ -424,33 +510,38 @@ class SeoSitemap(Sitemap):
 
     # -- URL entries -------------------------------------------------------------
     def _seo_urls(self, entries: list[_Entry], protocol: str, domain: str) -> list[dict]:
-        """Django's URL dicts for the kept entries; a ``<loc>`` appears once."""
+        """Django's URL dicts for the kept entries; with ``location_cleanup`` a ``<loc>`` appears once."""
         kept_langs = self._seo_kept_languages(entries)
         # One location per (item, language), reused by the alternates of the other languages.
         locs = {
             (self._seo_item_key(entry.item), entry.lang): f"{protocol}://{domain}{self._location(entry.django_item)}"
             for entry in entries
         }
-        urls, listed = [], {}
+        urls, listed, seen = [], [], set()
         for entry in entries:
             item = entry.django_item
             loc = locs[(self._seo_item_key(entry.item), entry.lang)]
-            if loc in listed:
+            if self.location_cleanup and loc in seen:
                 continue
-            listed[loc] = entry
+            seen.add(loc)
+            listed.append(entry)
             priority = self._get("priority", item)
             urls.append(
                 {
                     "item": item,
                     "location": loc,
-                    "lastmod": clean_lastmod(self._get("lastmod", item)),
+                    "lastmod": self._seo_lastmod_value(item),
                     "changefreq": self._get("changefreq", item),
                     "priority": str(priority if priority is not None else ""),
                     "alternates": self._seo_alternates(entry, kept_langs, locs),
                 }
             )
-        self._seo_add_entries(urls, list(listed.values()), protocol, domain)
+        self._seo_add_entries(urls, listed, protocol, domain)
         return urls
+
+    def _seo_lastmod_value(self, item):
+        value = self._get("lastmod", item)
+        return clean_lastmod(value) if self.lastmod_cleanup else value
 
     # -- extra entries inside <url> (images; video and news reuse the step) ----------
     #: URL-dict key -> ``collect(sitemap, item, protocol, domain) -> list`` for each entry kind;

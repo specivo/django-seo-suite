@@ -221,7 +221,7 @@ class TestResolvedMetadataMutation:
         finally:
             seo_metadata_resolved.disconnect(dispatch_uid="probe_mutate")
         assert "<title>Changed by receiver | Example</title>" in out
-        assert '<meta name="robots" content="noindex, nofollow">' in out
+        assert '<meta name="robots" content="noindex,nofollow">' in out
 
     def test_mutation_does_not_leak_into_cache(self):
         from seo_suite.signals import seo_metadata_resolved

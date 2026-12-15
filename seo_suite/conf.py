@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     # --- default (lowest precedence) metadata seed ---
     "DEFAULTS": {
         "title_suffix": "",
-        "robots": "index,follow",  # a string, a dict or a RobotsDirectives; written out normalised
+        "robots": "index,follow",  # a string (written as is), a dict or a RobotsDirectives
         "og": {"type": "website"},
         "twitter": {},
     },
@@ -80,6 +80,9 @@ DEFAULTS: dict[str, Any] = {
     "SITEMAP_CACHE_TTL": 0,  # seconds a rendered sitemap page is cached; 0 = render on every request
     # --- hidden sitemaps (see seo_suite/sitemaps/hidden.py) ---
     "SITEMAP_HIDDEN": {},  # {"secret_path": "<secret>", "sections": [...], ...}; {} = every section is public
+    # --- upgrade safety: output 0.4.0 did not produce is opt-in ---
+    "ROBOTS_NORMALISE": False,  # True: robots strings are written normalised ("index,follow" -> "index, follow")
+    "SITEMAP_PAGE_SIZE": None,  # URLs per SeoSitemap page; None: Django's 50,000 (10,000 suits shared hosts)
 }
 
 # Settings expressed as dotted import strings, resolved lazily to objects.
