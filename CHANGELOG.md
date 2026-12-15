@@ -6,6 +6,24 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Official support for Python 3.14 (with Django 5.2.8+ and Django 6.0).
+
+### Changed
+- CI now also runs the suite against PostgreSQL 17, checks that migrations are
+  up to date, and fails on deprecation warnings on the newest Python/Django
+  pair. The tox flag environments (`sites`, `nocontrib`, `pro`) cover every
+  Django line. Set `SEO_SUITE_TEST_DATABASE_URL=postgres://...` to run the
+  test suite against PostgreSQL locally.
+- The build backend floor is now `setuptools>=62.3`, needed for the recursive
+  package-data glob.
+- Every GitHub Action in the CI and publish workflows is pinned by full commit
+  SHA (version in a comment) instead of a moving tag or branch; the publish
+  workflow moves to the current releases (`checkout` v7.0.1, `setup-python`
+  v7.1.0, `upload-artifact` v7.0.2, `download-artifact` v8.0.2,
+  `gh-action-pypi-publish` v1.14.3). A new lint step,
+  `scripts/check-action-pins.sh`, fails CI on any unpinned `uses:`.
+
 ## [0.3.0] - 2026-06-12
 
 ### Added

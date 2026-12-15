@@ -8,9 +8,15 @@ optional contrib apps on/off:
     SEO_SUITE_TEST_SEOPATH=1    -> add seo_suite.contrib.seopath
     SEO_SUITE_TEST_SEOOBJECT=1  -> add seo_suite.contrib.seoobject
     SEO_SUITE_TEST_PRO=1        -> add tests.fakepro (extension-point probe app)
+
+The database is in-memory SQLite unless SEO_SUITE_TEST_DATABASE_URL is set:
+
+    SEO_SUITE_TEST_DATABASE_URL=postgres://user:pass@host:5432/dbname
+        -> run against PostgreSQL (needs psycopg installed)
 """
 
 import os
+from urllib.parse import unquote, urlsplit
 
 
 def _flag(name: str) -> bool:
@@ -43,12 +49,36 @@ if not _flag("SEO_SUITE_TEST_NO_CONTRIB"):
 if _flag("SEO_SUITE_TEST_PRO"):
     INSTALLED_APPS.append("tests.fakepro")
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": ":memory:",
+def _database_from_url(url: str) -> dict:
+    """Build a PostgreSQL ``DATABASES`` entry from ``postgres://user:pass@host:port/name``."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("postgres", "postgresql"):
+        raise ValueError(f"SEO_SUITE_TEST_DATABASE_URL: unsupported scheme {parts.scheme!r} (use postgres://)")
+    name = unquote(parts.path.lstrip("/"))
+    if not name:
+        raise ValueError("SEO_SUITE_TEST_DATABASE_URL: database name is missing")
+    return {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": name,
+        "USER": unquote(parts.username or ""),
+        "PASSWORD": unquote(parts.password or ""),
+        "HOST": parts.hostname or "",
+        "PORT": str(parts.port or ""),
     }
-}
+
+
+# In-memory SQLite by default. CI sets SEO_SUITE_TEST_DATABASE_URL to run the
+# suite against PostgreSQL (unique constraints with NULLs, select_for_update).
+_database_url = os.environ.get("SEO_SUITE_TEST_DATABASE_URL", "")
+if _database_url:
+    DATABASES = {"default": _database_from_url(_database_url)}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    }
 
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
