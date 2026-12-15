@@ -114,3 +114,29 @@ class Post(SeoModelMixin, models.Model):
 
     def get_absolute_url(self):
         return f"/posts/{self.slug}/"
+
+
+class ProbeTick(models.Model):
+    """The row the performance harness's responsiveness probe reads and updates (tests/perf)."""
+
+    ticks = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        app_label = "testapp"
+
+
+class PerfRecord(models.Model):
+    """A generic growing-table row for the performance harness's seeded data sets (tests/perf).
+
+    Shaped like the log tables 0.5.0 adds: a hashed path, a counter and two
+    timestamps, no relations.
+    """
+
+    path = models.CharField(max_length=500)
+    path_hash = models.CharField(max_length=64, db_index=True)
+    hits = models.PositiveIntegerField(default=1)
+    first_seen = models.DateTimeField()
+    last_seen = models.DateTimeField(db_index=True)
+
+    class Meta:
+        app_label = "testapp"

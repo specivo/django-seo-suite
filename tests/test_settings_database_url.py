@@ -24,7 +24,49 @@ def test_postgresql_scheme_and_default_port():
     assert db["HOST"] == "localhost"
 
 
-@pytest.mark.parametrize("url", ["mysql://u:p@h/db", "postgres://u:p@h:5432/"])
+def test_mysql_url_uses_utf8mb4():
+    db = _database_from_url("mysql://root:s%40cret@127.0.0.1:33306/seo_suite")
+    assert db == {
+        "ENGINE": "django.db.backends.mysql",
+        "NAME": "seo_suite",
+        "USER": "root",
+        "PASSWORD": "s@cret",
+        "HOST": "127.0.0.1",
+        "PORT": "33306",
+        "OPTIONS": {"charset": "utf8mb4"},
+        "TEST": {"CHARSET": "utf8mb4"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("url", "path"),
+    [
+        ("sqlite:///tmp-dir/seo.sqlite3", "tmp-dir/seo.sqlite3"),
+        ("sqlite:////var/tmp/seo.sqlite3", "/var/tmp/seo.sqlite3"),
+    ],
+)
+def test_sqlite_file_url_is_the_test_database(url, path):
+    # Without TEST NAME Django would run the tests in memory.
+    db = _database_from_url(url)
+    assert db == {"ENGINE": "django.db.backends.sqlite3", "NAME": path, "TEST": {"NAME": path}}
+
+
+def test_sqlite_journal_mode_is_passed_to_the_connection_hook():
+    db = _database_from_url("sqlite:////var/tmp/seo.sqlite3?journal_mode=WAL")
+    assert db["TEST"] == {"NAME": "/var/tmp/seo.sqlite3", "JOURNAL_MODE": "wal"}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "oracle://u:p@h/db",
+        "postgres://u:p@h:5432/",
+        "mysql://u:p@h/",
+        "sqlite://",
+        "sqlite:///seo.sqlite3?journal_mode=off",
+        "sqlite:///seo.sqlite3?timeout=5",
+    ],
+)
 def test_invalid_url_is_rejected(url):
     with pytest.raises(ValueError):
         _database_from_url(url)
