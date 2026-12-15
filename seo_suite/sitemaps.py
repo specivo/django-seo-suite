@@ -10,7 +10,8 @@ For each item the sitemap runs the same resolver as the page (global, site,
 * A canonical on another host than the sitemap's domain is not moved onto this
   domain: the item falls back to Django's default location.
 * With ``exclude_noindex = True`` (the default), items whose resolved ``robots``
-  contains ``noindex`` (or ``none``) are left out.
+  says ``noindex`` (``seo_suite.robots.is_noindex``: ``noindex`` or ``none``) are
+  left out.
 * Only the canonical and ``robots`` are needed, so the resolution runs without
   the cache, without the ``seo_metadata_resolved`` signal and without building
   JSON-LD (``Context.extra["skip_schema"]``).
@@ -40,18 +41,11 @@ from django.contrib.sitemaps import Sitemap
 from django.utils import translation
 
 from .guard import indexing_blocked
+from .robots import is_noindex
 
 logger = logging.getLogger("seo_suite")
 
 _LASTMOD_FIELDS = ("updated_at", "modified", "date_modified", "updated", "last_modified")
-_NOINDEX_TOKENS = {"noindex", "none"}
-
-
-def _is_noindex(robots) -> bool:
-    if not isinstance(robots, str) or not robots:
-        return False
-    tokens = {token.strip().lower() for token in robots.split(",")}
-    return bool(tokens & _NOINDEX_TOKENS)
 
 
 class SeoSitemap(Sitemap):
@@ -112,7 +106,7 @@ class SeoSitemap(Sitemap):
                     metadata = self._seo_resolve(item)
             else:
                 metadata = self._seo_resolve(entry)
-            if metadata is not None and _is_noindex(metadata.robots):
+            if metadata is not None and is_noindex(metadata.robots):
                 continue
             kept.append(entry)
         return kept

@@ -13,8 +13,9 @@ What it does today: while the indexing guard is active
 (``SEO_SUITE["INDEXING_GUARD"]``, see :mod:`seo_suite.guard`) it sets
 ``X-Robots-Tag: noindex, nofollow`` on every response, HTML or not, including
 file and streaming responses (the body is never read). When the application
-already set the header, the guard value is put in front of it; search engines
-apply the most restrictive rule, so the result is still ``noindex``. An app value
+already set the header, the two are combined with the restrictive rule of
+:class:`~seo_suite.robots.RobotsDirectives` (``noarchive`` becomes
+``noindex, nofollow, noarchive``), so the result is still ``noindex``. An app value
 scoped to one crawler (``googlebot: ...``) is replaced by the guard value. With
 the guard off the response is returned untouched.
 
@@ -29,24 +30,25 @@ from __future__ import annotations
 
 from asgiref.sync import iscoroutinefunction, markcoroutinefunction
 
-from .guard import GUARD_ROBOTS, indexing_blocked
+from .guard import GUARD_DIRECTIVES, GUARD_ROBOTS, indexing_blocked
+from .robots import RobotsDirectives, _crawler_scoped
 
 HEADER = "X-Robots-Tag"
 
 
 def _combine(existing: str | None) -> str:
-    """The header value with the guard in front of an app-set ``existing`` value.
+    """The guard directives combined with an app-set ``existing`` value.
 
-    A value scoped to one crawler (``googlebot: noarchive``) is replaced, not
-    joined: one line mixing scoped and unscoped rules is read differently by
-    different crawlers, and the guard value alone is the most restrictive.
+    The two are combined with the restrictive rule of
+    :class:`~seo_suite.robots.RobotsDirectives`, so ``noindex, nofollow`` is never
+    doubled and an app ``index, follow`` cannot weaken it. A value scoped to one
+    crawler (``googlebot: noarchive``) is replaced, not joined: one line mixing
+    scoped and unscoped rules is read differently by different crawlers, and the
+    guard value alone is the most restrictive.
     """
-    if not existing or ":" in existing:
+    if not existing or _crawler_scoped(existing):
         return GUARD_ROBOTS
-    tokens = {token.strip().lower() for token in existing.split(",")}
-    if tokens <= {"noindex", "nofollow"}:
-        return GUARD_ROBOTS
-    return f"{GUARD_ROBOTS}, {existing}"
+    return (GUARD_DIRECTIVES | RobotsDirectives.parse(existing)).serialise(header_safe=True)
 
 
 def _apply_guard_header(request, response):

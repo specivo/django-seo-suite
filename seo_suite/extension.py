@@ -66,6 +66,10 @@ from .signals import (  # noqa: E402
 # isort: split
 from .guard import apply_indexing_guard, indexing_blocked  # noqa: E402
 
+# --- structured robots directives ---
+# isort: split
+from .robots import RobotsDirectives, is_noindex  # noqa: E402
+
 if TYPE_CHECKING:  # static view of the lazy names below
     from .contrib.base import AbstractSeoColumns
     from .contrib.seoobject.abstract import AbstractSeoObject
@@ -125,6 +129,9 @@ __all__ = [
     # non-production indexing guard
     "indexing_blocked",
     "apply_indexing_guard",
+    # structured robots directives
+    "RobotsDirectives",
+    "is_noindex",
 ]
 
 
