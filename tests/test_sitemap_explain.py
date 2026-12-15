@@ -509,6 +509,22 @@ class TestVerdicts:
         assert "cdn.example.net" in rules[1].message
 
     @needs_seopath
+    def test_videos_only_when_the_section_opts_in(self, articles):
+        from tests.testapp.models import ArticleVideo
+
+        ArticleVideo.objects.create(
+            article=articles[1], title="Clip", description="A clip.", thumbnail="https://example.com/t.jpg",
+            player_url="https://example.com/player/1",
+        )  # fmt: skip
+        with conf():
+            plain = explain_path("/articles/a1/")
+        with conf(SITEMAPS={"articles": "tests.test_sitemap_videos.ArticleVideoSitemap"}):
+            opted = explain_path("/articles/a1/")
+            other = explain_path("/articles/a2/")
+        assert not verdict(plain, "videos")
+        assert verdict(opted, "videos")[0].message == "videos: 1 entry emitted."
+        assert verdict(other, "videos")[0].outcome == "info"
+
     def test_seopath_rows_without_an_item(self):
         from seo_suite.contrib.seopath.models import SeoPath
 
