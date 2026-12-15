@@ -1,0 +1,51 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+&rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+&rsaquo; <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+&rsaquo; {{ title }}
+</div>
+{% endblock %}
+{% block content %}{% autoescape on %}
+<p>{% blocktranslate %}Why is a URL in or out of the sitemap? Nothing is fetched and nothing is changed. Hidden sitemap sections are not searched here; use <code>manage.py seo_sitemap explain --show-hidden</code>.{% endblocktranslate %}</p>
+<form method="get">
+{{ form.as_p }}
+<input type="submit" value="{% translate 'Explain' %}">
+</form>
+{% if error %}<p class="errornote">{{ error }}</p>{% endif %}
+{% if report %}
+<h2>{{ report.path }} — {{ report.domain }}{% if report.site_id is not None %} ({% translate 'site' %} {{ report.site_id }}){% endif %}{% if report.language %} [{{ report.language }}]{% endif %}</h2>
+{% if report.guarded %}<p class="errornote">{% translate 'The indexing guard is on for this host: its sitemaps list nothing.' %}</p>{% endif %}
+<ul>
+<li>robots.txt: {{ report.robots_txt.message }}</li>
+<li>{% translate 'Redirect' %}: {{ redirect_message }}</li>
+</ul>
+{% for match in matches %}{% with section=match.section %}
+<h3>{% translate 'Section' %} {{ section.name }}:
+{% if section.listed %}{% translate 'listed as' %} {{ section.location }}{% else %}{% translate 'not listed' %}{% if section.reason %} ({{ match.reason_label }}){% endif %}{% endif %}</h3>
+<p>{% translate 'Item' %} {{ section.item }}{% if section.page %}, {% translate 'page' %} {{ section.page }}{% endif %}.</p>
+{% for note in match.notes %}<p>{{ note }}</p>{% endfor %}
+<table>
+<thead><tr><th>{% translate 'Rule' %}</th><th>{% translate 'Verdict' %}</th><th>{% translate 'Details' %}</th></tr></thead>
+<tbody>
+{% for verdict, label in match.rows %}
+<tr><td>{{ verdict.rule }}</td><td>{{ label }}</td>
+<td>{{ verdict.message }}{% if verdict.hint %}<br><em>{{ verdict.hint }}</em>{% endif %}
+{% for item in verdict.detail.rejected %}<br>{% translate 'rejected image' %} {{ item.value }}: {{ item.reason }}{% endfor %}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endwith %}{% endfor %}
+{% if not report.matches and not report.guarded %}<p>{% translate 'No section lists an item at this path.' %}</p>{% endif %}
+{% for section in report.sections %}{% if not section.found and not section.complete %}
+<p class="errornote">{% blocktranslate with name=section.name count=section.scanned %}Not found in the first {{ count }} items of {{ name }} within {{ max_seconds }} seconds; define find_item() on the section or use the command.{% endblocktranslate %}</p>
+{% endif %}{% if section.error %}<p class="errornote">{{ section.name }}: {{ section.error }}</p>{% endif %}{% endfor %}
+{% if seo_paths %}
+<h3>{% translate 'SeoPath rows for this path' %}</h3>
+<ul>{% for row in seo_paths %}<li>#{{ row.id }}: {% translate 'site' %} {{ row.site_id|default:"all" }}, {% translate 'language' %} {{ row.language|default:"all" }}, robots “{{ row.robots }}”, canonical “{{ row.canonical }}”, title “{{ row.title }}”</li>{% endfor %}</ul>
+{% endif %}
+<p>{% translate 'Not answered here' %}: {{ report.not_answered|join:"; " }}.</p>
+{% endif %}
+{% endautoescape %}{% endblock %}
