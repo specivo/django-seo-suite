@@ -73,6 +73,7 @@ def seo_head(context):
         "seo": seo,
         "jsonld_blocks": render_jsonld_blocks(getattr(seo, "jsonld", None)) if seo else [],
         "extra_fragments": _collect_extra_head(context, seo),
+        "verification_tags": _verification_tags(context),
     }
 
 
@@ -116,3 +117,26 @@ def seo_jsonld(context):
 def seo_extra_head(context):
     seo = _get_seo(context)
     return {"extra_fragments": _collect_extra_head(context, seo)}
+
+
+# --- site-verification meta tags (see seo_suite/verification.py) ---
+
+
+def _verification_tags(context) -> tuple:
+    """Validated verification ``(name, content)`` pairs; nothing if building them fails.
+
+    Independent of the resolved metadata, so the tags render even when resolution
+    failed or the indexing guard is on.
+    """
+    from ..verification import verification_tags
+
+    try:
+        return verification_tags(context.get("request"))
+    except Exception:  # noqa: BLE001 - verification tags must never break the page
+        logger.exception("Rendering the site-verification tags failed")
+        return ()
+
+
+@register.inclusion_tag("seo_suite/_verification.html", takes_context=True)
+def seo_verification(context):
+    return {"verification_tags": _verification_tags(context)}
