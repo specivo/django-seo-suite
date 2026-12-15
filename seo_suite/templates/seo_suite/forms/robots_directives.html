@@ -1,0 +1,3 @@
+<div class="seo-robots-directives" role="group"{% if widget.group_label %} aria-label="{{ widget.group_label }}"{% endif %}>{% for widget in widget.subwidgets %}
+  <div class="seo-robots-directive">{% if widget.type == "checkbox" %}{% include widget.template_name %} <label for="{{ widget.attrs.id }}" class="vCheckboxLabel">{{ widget.label }}</label>{% else %}<label for="{{ widget.attrs.id }}">{{ widget.label }}</label> {% include widget.template_name %}{% endif %}</div>{% endfor %}
+</div>
