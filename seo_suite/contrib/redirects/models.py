@@ -8,9 +8,11 @@ non-null, so the plain unique constraint on them holds on every database,
 MySQL and MariaDB included, which ignore conditional unique constraints.
 
 ``match_key``, ``site_scope`` and ``target_key`` are derived columns:
-:meth:`Redirect.compute_keys` sets them, and ``save()`` calls it. Code that
-writes rows another way (``bulk_create``, ``update()``) calls ``compute_keys()``
-itself; a check constraint refuses a ``site_scope`` that disagrees with ``site_id``.
+:meth:`Redirect.compute_keys` sets them. ``save()`` and the manager's
+``bulk_create()`` call it; ``update(site_id=...)`` writes ``site_scope`` too, and
+``update(target=...)`` writes ``target_key``; ``update()`` refuses ``source``,
+``match_type`` and ``language``, which the match key derives from (use ``save()``). A check
+constraint refuses a ``site_scope`` that disagrees with ``site_id``.
 """
 
 from __future__ import annotations
@@ -30,6 +32,42 @@ _CHECK_KWARG = "condition" if django.VERSION >= (5, 1) else "check"
 def check_constraint(condition: Q, name: str) -> models.CheckConstraint:
     """A ``CheckConstraint`` built with the keyword the running Django version accepts."""
     return models.CheckConstraint(name=name, **{_CHECK_KWARG: condition})
+
+
+#: Columns the derived keys come from: an ``update()`` of them would leave the keys stale.
+KEY_SOURCES = frozenset({"source", "match_type", "language"})
+
+
+class RedirectQuerySet(models.QuerySet):
+    """Keeps the derived columns in step on bulk writes."""
+
+    def update(self, **kwargs):
+        stale = KEY_SOURCES & kwargs.keys()
+        if stale:
+            raise ValueError(
+                f"update() cannot change {', '.join(sorted(stale))}: the lookup keys derive from them; use save()"
+            )
+        if "target" in kwargs and "target_key" not in kwargs:
+            if hasattr(kwargs["target"], "resolve_expression"):
+                raise ValueError("update(target=<expression>) is not supported; use save()")
+            kwargs["target_key"] = normalise.target_key(kwargs["target"])
+        if "site_id" in kwargs and "site_scope" not in kwargs:
+            site_id = kwargs["site_id"]
+            if hasattr(site_id, "resolve_expression"):
+                raise ValueError("update(site_id=<expression>) is not supported; use save()")
+            # site_scope first: MySQL and MariaDB assign the SET list left to right.
+            kwargs = {"site_scope": normalise.site_scope(site_id), **kwargs}
+        return super().update(**kwargs)
+
+    update.alters_data = True
+
+    def bulk_create(self, objs, *args, **kwargs):
+        objs = list(objs)
+        for obj in objs:
+            obj.compute_keys()
+        return super().bulk_create(objs, *args, **kwargs)
+
+    bulk_create.alters_data = True
 
 
 class Redirect(models.Model):
@@ -88,6 +126,8 @@ class Redirect(models.Model):
     created_at = models.DateTimeField(_("created"), auto_now_add=True)
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
+    objects = RedirectQuerySet.as_manager()
+
     class Meta:
         app_label = "seo_suite_redirects"
         verbose_name = _("redirect")
@@ -97,7 +137,10 @@ class Redirect(models.Model):
             # Non-null columns only: enforced on every database (no condition, no NULL).
             models.UniqueConstraint(fields=["match_key", "site_scope"], name="redirect_unique_key_scope"),
             check_constraint(
-                Q(site_id__isnull=True, site_scope=0) | Q(site_id__gte=1, site_scope=F("site_id")),
+                # site_id__isnull=False keeps the second branch FALSE, not UNKNOWN, for a NULL
+                # site_id: a CHECK passes on UNKNOWN, so (NULL, 5) would otherwise be accepted.
+                Q(site_id__isnull=True, site_scope=0)
+                | Q(site_id__isnull=False, site_id__gte=1, site_scope=F("site_id")),
                 name="redirect_scope_matches_site",
             ),
             check_constraint(Q(match_type__in=[normalise.EXACT, normalise.REGEX]), name="redirect_match_type"),
@@ -126,8 +169,7 @@ class Redirect(models.Model):
     def compute_keys(self) -> None:
         """Normalise ``source`` and ``language`` and set the derived key columns.
 
-        Raises ``ValueError`` for an exact source that is not a path. Call it
-        before ``bulk_create`` or after ``update()``, which skip ``save()``.
+        Raises ``ValueError`` for an exact source that is not a path.
         """
         self.language = normalise.normalise_language(self.language)
         if self.match_type == self.EXACT:

@@ -7,6 +7,7 @@ from unittest import mock
 import pytest
 from django.apps import apps as _apps
 from django.core.management import call_command
+from django.db.models.query import QuerySet
 from django.test import override_settings
 
 if not _apps.is_installed("seo_suite.contrib.redirects"):
@@ -96,9 +97,10 @@ class TestCheck:
 
     def test_bad_stored_data(self):
         r = rule("/a")
-        Redirect.objects.filter(pk=r.pk).update(source="/A/", target="javascript:x")
+        # written around save() and the manager, as raw SQL or another tool would
+        QuerySet.update(Redirect.objects.filter(pk=r.pk), source="/A/", target="javascript:x")
         regex = rule(r"/r/(.*)", target=r"/n/\1", match_type="regex")
-        Redirect.objects.filter(pk=regex.pk).update(source=r"/(a+)+")
+        QuerySet.update(Redirect.objects.filter(pk=regex.pk), source=r"/(a+)+")
         report = check_redirects()
         assert {f.rule_ids[0] for f in report.errors} == {r.pk, regex.pk}
 

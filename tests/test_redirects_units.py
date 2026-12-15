@@ -214,7 +214,12 @@ BACKTRACKING = [
     r"/[^/]{0,999}[^/]{0,999}[^/]{0,999}!",  # large bounded ranges count as wide
     r"/x[^/]*[^/]*y",  # two adjacent repeats over the same characters
     r"/(\w+)\d*",  # adjacent repeats whose sets overlap
+    r"/[^/]*-?[^/]*x",  # an optional part does not separate them
     r"/a?a?a?a?a?a?a?a?a?a?a?aaaaaaaaaaa",  # too many optional parts
+    r"/(?:[^/]*){20}x",  # a fixed count around a wide repeat
+    r"/(?:a|aa*){30}",  # a fixed count around overlapping alternatives
+    r"/(?:[a-z]+/){3}x",
+    r"/(?:a{1,3}){4}b",
 ]
 
 REALISTIC = [
@@ -225,6 +230,8 @@ REALISTIC = [
     r"/([^/]+)-([^/]+)\.html",
     r"/(en|de|fr)/(.*)",
     r"/(?:[a-z]+-)?(\d+)",
+    r"/archive/[0-9]{4}/([0-9]{2})",
+    r"/(?:[a-z]{2}/){1,3}(.*)",
 ]
 
 

@@ -48,7 +48,7 @@ class Migration(migrations.Migration):
                 'verbose_name_plural': 'redirects',
                 'permissions': [('change_regex_redirect', 'Can add and change regex redirects')],
                 'indexes': [models.Index(fields=['match_type', 'enabled'], name='redirect_type_enabled'), models.Index(fields=['target_key'], name='redirect_target_key')],
-                'constraints': [models.UniqueConstraint(fields=('match_key', 'site_scope'), name='redirect_unique_key_scope'), _check_constraint(models.Q(models.Q(('site_id__isnull', True), ('site_scope', 0)), models.Q(('site_id__gte', 1), ('site_scope', models.F('site_id'))), _connector='OR'), 'redirect_scope_matches_site'), _check_constraint(models.Q(('match_type__in', ['exact', 'regex'])), 'redirect_match_type'), _check_constraint(models.Q(('status__in', [301, 302, 307, 308, 410, 451])), 'redirect_status')],
+                'constraints': [models.UniqueConstraint(fields=('match_key', 'site_scope'), name='redirect_unique_key_scope'), _check_constraint(models.Q(models.Q(('site_id__isnull', True), ('site_scope', 0)), models.Q(('site_id__gte', 1), ('site_id__isnull', False), ('site_scope', models.F('site_id'))), _connector='OR'), 'redirect_scope_matches_site'), _check_constraint(models.Q(('match_type__in', ['exact', 'regex'])), 'redirect_match_type'), _check_constraint(models.Q(('status__in', [301, 302, 307, 308, 410, 451])), 'redirect_status')],
             },
         ),
     ]

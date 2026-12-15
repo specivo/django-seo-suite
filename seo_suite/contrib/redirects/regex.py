@@ -8,10 +8,11 @@ permission, are capped at :data:`MAX_PATTERN_LENGTH` characters, are only
 tried on paths up to :data:`MAX_REGEX_PATH` characters, and are refused at save
 time when :func:`pattern_problem` finds a shape that can backtrack:
 
-- a variable repeat inside another repeat (``(a+)+``, ``(\\w+\\s?)+``);
+- a variable repeat inside another repeat, fixed counts included (``(a+)+``,
+  ``(\\w+\\s?)+``, ``(?:[^/]*){20}``);
 - alternatives inside a repeat that may start alike (``(a|ab)*``);
-- two variable repeats next to each other whose first characters overlap
-  (``[^/]*[^/]*``, ``\\w+\\d*``);
+- two wide repeats next to each other whose first characters overlap
+  (``[^/]*[^/]*``, ``\\w+\\d*``, also with ``?`` parts between them);
 - more than :data:`MAX_WIDE_REPEATS` wide repeats (``*``, ``+``, ``{n,}``, or a
   range wider than :data:`WIDE_SPAN`), whatever characters they match;
 - narrow repeats (``?``, ``{1,4}``) whose combinations exceed :data:`MAX_NARROW_PRODUCT`.
@@ -194,18 +195,28 @@ def _repeat_problem(item) -> str | None:
 
 
 def _adjacent_problem(parsed) -> str | None:
-    """Two variable repeats in a row (anchors aside) that can start with the same character."""
-    for sequence in _sequences(parsed):
-        previous = None
-        for item in sequence:
-            if _op(item) == "AT":
-                continue
-            current = _as_repeat(item)
-            if current is not None and previous is not None:
-                if _first_chars(previous[1][2]) & _first_chars(current[1][2]):
-                    return _("two repeats in a row can match the same characters, as in [^/]*[^/]*")
-            previous = current
+    """Two wide repeats with only anchors or narrow repeats between them, able to start alike.
+
+    A narrow repeat (``?``, ``{1,3}``) next to a wide one multiplies the work by
+    at most ``WIDE_SPAN + 1``, which :func:`_size_problem` bounds; it does not
+    separate two wide repeats either, since it can match nothing.
+    """
+    if any(_sequence_overlaps(sequence) for sequence in _sequences(parsed)):
+        return _("two repeats in a row can match the same characters, as in [^/]*[^/]*")
     return None
+
+
+def _sequence_overlaps(sequence) -> bool:
+    previous = None
+    for item in sequence:
+        current = None if _op(item) == "AT" else _as_repeat(item)
+        if _op(item) == "AT" or (current is not None and _span(current) <= WIDE_SPAN):
+            continue  # anchors and narrow repeats do not separate wide ones
+        if current is not None and previous is not None:
+            if _first_chars(previous[1][2]) & _first_chars(current[1][2]):
+                return True
+        previous = current
+    return False
 
 
 def _size_problem(repeats) -> str | None:
@@ -225,11 +236,14 @@ def _size_problem(repeats) -> str | None:
 
 
 def _structure_problem(parsed) -> str | None:
+    # Every repeat that can run more than once is checked, fixed counts included:
+    # (?:[^/]*){20} multiplies the backtracking as much as (?:[^/]*)+ does.
+    for item in _walk(parsed):
+        if _op(item) in _REPEATS:
+            problem = _repeat_problem(item)
+            if problem:
+                return problem
     repeats = [item for item in _walk(parsed) if _is_variable_repeat(item)]
-    for item in repeats:
-        problem = _repeat_problem(item)
-        if problem:
-            return problem
     return _adjacent_problem(parsed) or _size_problem(repeats)
 
 

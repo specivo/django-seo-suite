@@ -93,7 +93,33 @@ class TestModel:
     def test_scope_out_of_step_refused_by_the_database(self):
         r = rule("/a")
         with pytest.raises(IntegrityError), transaction.atomic():
-            Redirect.objects.filter(pk=r.pk).update(site_id=5)
+            Redirect.objects.filter(pk=r.pk).update(site_id=5, site_scope=0)
+
+    def test_all_sites_row_with_a_site_scope_refused(self):
+        # (NULL, 5): the check must be FALSE, not UNKNOWN, for a NULL site_id
+        r = rule("/a")
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Redirect.objects.filter(pk=r.pk).update(site_scope=5)
+
+    def test_update_of_site_id_keeps_the_scope(self):
+        r = rule("/a")
+        Redirect.objects.filter(pk=r.pk).update(site_id=5)
+        r.refresh_from_db()
+        assert (r.site_id, r.site_scope) == (5, 5)
+        Redirect.objects.filter(pk=r.pk).update(site_id=None)
+        r.refresh_from_db()
+        assert (r.site_id, r.site_scope) == (None, 0)
+
+    def test_update_of_key_columns_refused(self):
+        rule("/a")
+        with pytest.raises(ValueError, match="source"):
+            Redirect.objects.update(source="/b")
+
+    def test_bulk_create_computes_keys(self):
+        Redirect.objects.bulk_create([Redirect(source="/bulk/", target="/n/", site_id=2, language="EN")])
+        r = Redirect.objects.get()
+        assert (r.source, r.language, r.site_scope) == ("/bulk", "en", 2)
+        assert match("/bulk", 2, "en").rule_id == r.pk
 
     def test_unknown_status_refused_by_the_database(self):
         r = rule("/a")
