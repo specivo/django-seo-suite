@@ -25,11 +25,16 @@ ID                        Level    Condition
 ``seo_suite.E031``        Error    a ``robots`` value in ``DEFAULTS`` / ``SITE_DEFAULTS`` is not a valid robots value
 ``seo_suite.W033``        Warning  a settings ``robots`` value has directives with no effect in Google, or unknown ones
 ``seo_suite.E045``        Error    ``HEADLESS_FIELDS`` is not ``None`` or a list of known keys, or has ``extra_head``
+``seo_suite.E032``        Error    ``ROBOTS_HEADER_RULES`` / ``ROBOTS_HEADER_FROM_METADATA`` malformed
+``seo_suite.W034``        Warning  a header rule matches every path (the whole site)
+``seo_suite.W035``        Warning  a header rule pattern starts with ``.*`` (slow on long paths, and redundant)
+``seo_suite.W036``        Warning  header settings are set but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
 ========================  =======  ===========================================================
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import fields
 from typing import Any
 
@@ -509,6 +514,105 @@ def check_headless_fields(app_configs=None, **kwargs) -> list[checks.CheckMessag
             id="seo_suite.E045",
         )
     ]
+# --- X-Robots-Tag header (E032, W034) ---------------------------------------------
+
+
+def check_robots_header_settings(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E032: ``ROBOTS_HEADER_RULES`` and ``ROBOTS_HEADER_FROM_METADATA`` must be usable.
+
+    A bad rule is skipped at run time (logged), so it would otherwise fail silently.
+    """
+    from .robots_header import rule_errors
+
+    hint = (
+        "Each rule is a dict: {'pattern': r'^/downloads/', 'robots': 'noindex', "
+        "'content_types': ['application/pdf']} (content_types is optional)."
+    )
+    messages: list[checks.CheckMessage] = []
+    from_metadata = _raw("ROBOTS_HEADER_FROM_METADATA")
+    if not isinstance(from_metadata, bool):
+        messages.append(
+            checks.Error(
+                f"SEO_SUITE['ROBOTS_HEADER_FROM_METADATA'] = {from_metadata!r} is not a bool.",
+                hint="Use True or False; only True turns the header on for HTML pages.",
+                id="seo_suite.E032",
+            )
+        )
+    rules = _raw("ROBOTS_HEADER_RULES")
+    if not isinstance(rules, (list, tuple)):
+        messages.append(
+            checks.Error(
+                f"SEO_SUITE['ROBOTS_HEADER_RULES'] = {rules!r} is not a list of rules.", hint=hint, id="seo_suite.E032"
+            )
+        )
+        return messages
+    for position, rule in enumerate(rules):
+        errors = rule_errors(rule)
+        if errors:
+            messages.append(
+                checks.Error(
+                    f"SEO_SUITE['ROBOTS_HEADER_RULES'][{position}] is skipped: {'; '.join(errors)}.",
+                    hint=hint,
+                    id="seo_suite.E032",
+                )
+            )
+    return messages
+
+
+def _site_wide_rule(rule: Any) -> bool:
+    """A usable rule whose pattern matches ``/`` and an arbitrary path, not narrowed away from HTML."""
+    from .robots_header import rule_errors
+
+    if rule_errors(rule) or not all(re.search(rule["pattern"], probe) for probe in _SITE_WIDE_PROBES):
+        return False
+    types = {entry.strip().lower() for entry in rule.get("content_types") or ()}
+    return not types or bool(types & {"text/html", "text/*"})
+
+
+_LEADING_ANY = re.compile(r"^\^?\(?(\?:)?\.\*")
+# Paths a site-wide pattern matches: the home page and one nobody would target.
+_SITE_WIDE_PROBES = ("/", "/seo-suite-probe/x.y")
+
+
+def check_robots_header_config(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W034 / W035 / W036: a rule covering the whole site, a leading ``.*``; settings without the middleware."""
+    from .robots_header import rule_errors
+
+    rules = _raw("ROBOTS_HEADER_RULES")
+    rules = list(rules) if isinstance(rules, (list, tuple)) else []
+    messages = [
+        checks.Warning(
+            f"SEO_SUITE['ROBOTS_HEADER_RULES'][{position}] (pattern {rule['pattern']!r}) matches every path, "
+            "so it sends its X-Robots-Tag on every page of the site.",
+            hint="Anchor the pattern to the paths it is for, e.g. r'^/downloads/'. To keep a whole "
+            "non-production site out of search results use INDEXING_GUARD instead.",
+            id="seo_suite.W034",
+        )
+        for position, rule in enumerate(rules)
+        if _site_wide_rule(rule)
+    ]
+    messages.extend(
+        checks.Warning(
+            f"SEO_SUITE['ROBOTS_HEADER_RULES'][{position}] (pattern {rule['pattern']!r}) starts with '.*'. "
+            "Patterns are searched anywhere in the path, so it adds nothing, and its cost grows with the "
+            "square of the path length, which visitors choose.",
+            hint="Drop the leading '.*' (and the '^' before it), or anchor the pattern to a prefix "
+            "such as r'^/downloads/'.",
+            id="seo_suite.W035",
+        )
+        for position, rule in enumerate(rules)
+        if not rule_errors(rule) and _LEADING_ANY.match(rule["pattern"])
+    )
+    if (rules or _raw("ROBOTS_HEADER_FROM_METADATA") is True) and not _has_robots_tag_middleware():
+        messages.append(
+            checks.Warning(
+                "ROBOTS_HEADER_RULES or ROBOTS_HEADER_FROM_METADATA is set but RobotsTagMiddleware is not "
+                "in MIDDLEWARE, so no X-Robots-Tag header is sent from them.",
+                hint=f"Add {_ROBOTS_TAG_MIDDLEWARE!r} to MIDDLEWARE.",
+                id="seo_suite.W036",
+            )
+        )
+    return messages
 
 
 ALL_CHECKS = (
@@ -525,6 +629,9 @@ ALL_CHECKS = (
     check_indexing_guard_config,
     check_robots_values,
     check_headless_fields,
+    # X-Robots-Tag header
+    check_robots_header_settings,
+    check_robots_header_config,
 )
 
 #: Checks that run only under ``manage.py check --deploy``.
