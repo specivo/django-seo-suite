@@ -34,8 +34,15 @@ A clear only affects the layers below; a still higher layer can set values again
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, fields, replace
 from typing import Any, NamedTuple
+
+from django.utils.functional import Promise
+
+from .robots import RobotsDirectives, _normalised_text
+
+logger = logging.getLogger("seo_suite")
 
 
 class _Unset:
@@ -153,6 +160,8 @@ class SeoMetadata:
         * absolutizes ``canonical_url`` and the final ``og['image']``,
           ``og['url']`` and ``twitter['image']`` via the optional
           ``canonicalizer`` (non-string and ``data:`` values are left alone),
+        * normalises ``robots`` (a string, dict or ``RobotsDirectives``) to its
+          serialised string (``"index,follow"`` -> ``"index, follow"``),
         * converts remaining UNSET scalars to ``None`` and lists/dicts to empty.
         """
         title = _clean(self.title)
@@ -177,7 +186,7 @@ class SeoMetadata:
             h1=_clean(self.h1),
             meta_description=_clean(self.meta_description),
             meta_keywords=_clean(self.meta_keywords),
-            robots=_clean(self.robots),
+            robots=_finalize_robots(self.robots),
             canonical_url=canonical,
             hreflang=_as_list(self.hreflang),
             og=og,
@@ -194,6 +203,27 @@ class SeoMetadata:
 def _clean(value: Any) -> Any:
     """UNSET -> None; otherwise pass through (None/"" preserved as explicit empty)."""
     return None if value is UNSET else value
+
+
+def _finalize_robots(value: Any) -> str | None:
+    """The normalised robots string; ``UNSET`` and ``None`` give ``None``, ``""`` stays ``""``.
+
+    A value of an unsupported type is logged and dropped (``None``): bad data
+    must not break the page.
+    """
+    if value is UNSET or value is None:
+        return None
+    if isinstance(value, Promise):
+        value = str(value)  # a lazy translation
+    try:
+        if isinstance(value, str):
+            return _normalised_text(value) if value else ""
+        return RobotsDirectives.from_value(value).serialise()
+    except TypeError:
+        logger.warning("Ignoring robots value of unsupported type %s", type(value).__name__)
+    except Exception:  # noqa: BLE001 - bad data must not break the page
+        logger.exception("Ignoring robots value %r that could not be read", value)
+    return None
 
 
 def _drop_empty(data: dict) -> dict:
@@ -336,6 +366,11 @@ class FinalizedSeoMetadata:
     ``seo_metadata_resolved`` can adjust it per request (for example
     ``metadata.title = ...``). That is safe for the resolution cache: the signal
     fires after the cache step, and cache backends hand back a fresh copy.
+
+    ``robots`` is the normalised string (or ``None`` / ``""``). A receiver may
+    assign a string, a dict or a ``RobotsDirectives``: ``BaseResolver.resolve``
+    normalises it after the signal (:meth:`normalise_robots`).
+    ``robots_directives`` gives the parsed value.
     """
 
     title: Any
@@ -350,6 +385,19 @@ class FinalizedSeoMetadata:
     twitter: dict
     jsonld: list
     extra_head: list
+
+    def normalise_robots(self) -> None:
+        """Write ``robots`` back in its normalised form (after a receiver assigned a dict, a
+        ``RobotsDirectives`` or an un-normalised string). ``BaseResolver.resolve`` calls it."""
+        self.robots = _finalize_robots(self.robots)
+
+    @property
+    def robots_directives(self) -> RobotsDirectives:
+        """``robots`` parsed into a :class:`~seo_suite.robots.RobotsDirectives` (empty when unset)."""
+        try:
+            return RobotsDirectives.from_value(self.robots)
+        except Exception:  # noqa: BLE001 - a receiver may have assigned anything
+            return RobotsDirectives.parse(str(self.robots))
 
     @property
     def full_title(self) -> str:

@@ -23,13 +23,18 @@ from .sites import get_current_site_id
 _CACHE_ATTR = "_seo_suite_metadata"
 
 
-def resolve_seo(request=None, *, view=None, obj=None, language=None) -> FinalizedSeoMetadata:
-    """Build a :class:`Context` and run the resolver. No caching of its own."""
+def resolve_seo(request=None, *, view=None, obj=None, language=None, path=None) -> FinalizedSeoMetadata:
+    """Build a :class:`Context` and run the resolver. No caching of its own.
+
+    ``path`` sets ``Context.path`` (by default ``request.path``); used for a
+    resolution with no request, such as ``headless.resolve_data(path=...)``.
+    """
     site_id = get_current_site_id(request)
     if language is None:
         language = _current_language(request)
     context = Context(
         request=request,
+        path=path,
         view=view,
         object=obj,
         site_id=site_id,
