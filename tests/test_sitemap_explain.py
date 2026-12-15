@@ -806,10 +806,11 @@ class TestTarget:
 
 @pytest.fixture
 def staff(django_user_model):
-    def make(*codenames, staff=True):
+    def make(*codenames, staff=True, superuser=False):
         from django.contrib.auth.models import Permission
 
-        user = django_user_model.objects.create_user(f"u{len(codenames)}{staff}", password="pw", is_staff=staff)
+        name = f"u{'-'.join(codenames)}{staff}{superuser}"
+        user = django_user_model.objects.create_user(name, password="pw", is_staff=staff, is_superuser=superuser)
         user.user_permissions.add(*Permission.objects.filter(codename__in=codenames))
         return user
 
@@ -846,7 +847,7 @@ class TestAdmin:
         from seo_suite.contrib.seopath.models import SeoPath
 
         SeoPath.objects.create(path="/x/", title="<script>alert(1)</script>")
-        client.force_login(staff("view_robotstxt"))
+        client.force_login(staff("view_robotstxt", "view_seopath"))
         with conf():
             body = client.get(self.url, {"url": "/x/"}).content.decode()
         assert "<script>alert(1)" not in body and "&lt;script&gt;alert(1)" in body
@@ -861,3 +862,76 @@ class TestAdmin:
         client.force_login(staff("view_robotstxt"))
         body = client.get("/admin/seo_suite/robotstxt/").content.decode()
         assert self.url in body
+
+
+@needs_seopath
+class TestAdminPermissions:
+    """The admin page shows a rule table's rows and labels only to users who may view that table."""
+
+    url = TestAdmin.url
+
+    @pytest.fixture
+    def rules(self, articles):
+        from seo_suite.contrib.seopath.models import SeoPath
+
+        path_rule = SeoPath.objects.create(path="/articles/a1/", robots="noindex", title="Path rule title")
+        SeoPath.objects.create(path="/articles/main/", robots="noindex")
+        SeoPath.objects.create(path="/articles/a2/", canonical="/articles/main/")
+        redirect_id = None
+        if HAS_REDIRECTS:
+            from seo_suite.contrib.redirects.models import Redirect
+
+            redirect_id = Redirect.objects.create(source="/articles/a3/", target="/articles/a4/", status=301).pk
+        return path_rule.pk, redirect_id
+
+    def get(self, client, user, path):
+        client.force_login(user)
+        with conf(SITEMAP_HIDDEN={"secret_path": SECRET, "sections": ["events"]}):
+            return client.get(self.url, {"url": path}).content.decode()
+
+    def test_robots_permission_only_shows_no_rule(self, client, staff, rules):
+        path_rule, redirect_id = rules
+        user = staff("view_robotstxt")
+        body = self.get(client, user, "/articles/a1/")
+        assert f"SeoPath #{path_rule}" not in body and "Path rule title" not in body
+        assert "a path rule (you may not view these rules)" in body and "noindex" in body
+        assert "a SeoPath row" not in self.get(client, user, "/articles/a2/")
+        if redirect_id is not None:
+            redirected = self.get(client, user, "/articles/a3/")
+            assert f"rule #{redirect_id}" not in redirected and "you may not view redirect rules" in redirected
+        assert SECRET not in body
+
+    def test_path_rule_permission_shows_path_rules_only(self, client, staff, rules):
+        path_rule, redirect_id = rules
+        user = staff("view_robotstxt", "view_seopath")
+        body = self.get(client, user, "/articles/a1/")
+        assert f"SeoPath #{path_rule}" in body and "Path rule title" in body
+        if redirect_id is not None:
+            assert f"rule #{redirect_id}" not in self.get(client, user, "/articles/a3/")
+
+    @needs_redirects
+    def test_redirect_permission_shows_redirects_only(self, client, staff, rules):
+        path_rule, redirect_id = rules
+        user = staff("view_robotstxt", "view_redirect")
+        assert f"rule #{redirect_id}" in self.get(client, user, "/articles/a3/")
+        assert f"SeoPath #{path_rule}" not in self.get(client, user, "/articles/a1/")
+
+    def test_superuser_sees_every_rule_but_never_the_hidden_secret(self, client, staff, rules):
+        path_rule, redirect_id = rules
+        Event.objects.create(slug="e1")
+        user = staff(superuser=True)
+        body = self.get(client, user, "/articles/a1/")
+        assert f"SeoPath #{path_rule}" in body and "Path rule title" in body
+        if redirect_id is not None:
+            assert f"rule #{redirect_id}" in self.get(client, user, "/articles/a3/")
+        hidden = self.get(client, user, "/events/e1/")
+        assert SECRET not in body and SECRET not in hidden
+        assert "No section lists an item at this path." in hidden
+
+    def test_command_output_keeps_its_own_rules(self, rules):
+        path_rule, _redirect_id = rules
+        Event.objects.create(slug="e1")
+        with conf(SITEMAP_HIDDEN={"secret_path": SECRET, "sections": ["events"]}):
+            out = run("explain", "/articles/a1/")[1]
+            hidden = run("explain", "/events/e1/", "--show-hidden")[1]
+        assert f"SeoPath #{path_rule}" in out and SECRET in hidden

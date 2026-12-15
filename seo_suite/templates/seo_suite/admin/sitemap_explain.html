@@ -20,13 +20,13 @@
 {% if report.guarded %}<p class="errornote">{% translate 'The indexing guard is on for this host: its sitemaps list nothing.' %}</p>{% endif %}
 <ul>
 <li>robots.txt: {{ report.robots_txt.message }}</li>
-<li>{% translate 'Redirect' %}: {{ report.redirect.message }}</li>
+<li>{% translate 'Redirect' %}: {{ redirect_message }}</li>
 </ul>
 {% for match in matches %}{% with section=match.section %}
 <h3>{% translate 'Section' %} {{ section.name }}:
 {% if section.listed %}{% translate 'listed as' %} {{ section.location }}{% else %}{% translate 'not listed' %}{% if section.reason %} ({{ match.reason_label }}){% endif %}{% endif %}</h3>
 <p>{% translate 'Item' %} {{ section.item }}{% if section.page %}, {% translate 'page' %} {{ section.page }}{% endif %}.</p>
-{% for note in section.notes %}<p>{{ note }}</p>{% endfor %}
+{% for note in match.notes %}<p>{{ note }}</p>{% endfor %}
 <table>
 <thead><tr><th>{% translate 'Rule' %}</th><th>{% translate 'Verdict' %}</th><th>{% translate 'Details' %}</th></tr></thead>
 <tbody>
@@ -42,9 +42,9 @@
 {% for section in report.sections %}{% if not section.found and not section.complete %}
 <p class="errornote">{% blocktranslate with name=section.name count=section.scanned %}Not found in the first {{ count }} items of {{ name }} within {{ max_seconds }} seconds; define find_item() on the section or use the command.{% endblocktranslate %}</p>
 {% endif %}{% if section.error %}<p class="errornote">{{ section.name }}: {{ section.error }}</p>{% endif %}{% endfor %}
-{% if report.seo_paths %}
+{% if seo_paths %}
 <h3>{% translate 'SeoPath rows for this path' %}</h3>
-<ul>{% for row in report.seo_paths %}<li>#{{ row.id }}: {% translate 'site' %} {{ row.site_id|default:"all" }}, {% translate 'language' %} {{ row.language|default:"all" }}, robots “{{ row.robots }}”, canonical “{{ row.canonical }}”, title “{{ row.title }}”</li>{% endfor %}</ul>
+<ul>{% for row in seo_paths %}<li>#{{ row.id }}: {% translate 'site' %} {{ row.site_id|default:"all" }}, {% translate 'language' %} {{ row.language|default:"all" }}, robots “{{ row.robots }}”, canonical “{{ row.canonical }}”, title “{{ row.title }}”</li>{% endfor %}</ul>
 {% endif %}
 <p>{% translate 'Not answered here' %}: {{ report.not_answered|join:"; " }}.</p>
 {% endif %}
