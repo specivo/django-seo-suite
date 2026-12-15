@@ -1,11 +1,13 @@
 """ObjectProvider (seo_suite.contrib.seoobject) — GenericFK + allowlist gating."""
 
+import importlib
+
 import pytest
 from django.apps import apps as _apps
 from django.test import override_settings
 
 from seo_suite.providers import Context
-from tests.db_features import SUPPORTS_CONDITIONAL_UNIQUE, needs_conditional_unique
+from tests.db_features import drop_partial_unique, migrate, migrate_to_latest, restore_partial_unique
 
 if not _apps.is_installed("seo_suite.contrib.seoobject"):
     pytest.skip("seoobject contrib app not installed", allow_module_level=True)
@@ -126,19 +128,6 @@ class TestRuleEditsInvalidateCache:
             assert r.resolve(ctx).meta_description is None
 
 
-def _drop_all_sites_constraint():
-    """Drop the partial unique index inside the test transaction (rolled back afterwards).
-
-    MySQL and MariaDB never created the index.
-    """
-    from django.db import connection
-
-    if not SUPPORTS_CONDITIONAL_UNIQUE:
-        return
-    with connection.cursor() as cursor:
-        cursor.execute(f"DROP INDEX {connection.ops.quote_name('seoobject_unique_object_lang_all_sites')}")
-
-
 class TestAllSitesUniqueness:
     def test_duplicate_all_sites_rule_fails_full_clean(self, SeoObject):
         from django.contrib.contenttypes.models import ContentType
@@ -152,7 +141,6 @@ class TestAllSitesUniqueness:
         with pytest.raises(ValidationError):
             dup.full_clean()
 
-    @needs_conditional_unique
     def test_duplicate_all_sites_rule_fails_in_the_database(self, SeoObject):
         from django.db import IntegrityError, transaction
 
@@ -178,46 +166,124 @@ class TestAllSitesUniqueness:
         assert SeoObject.objects.filter(object_id=cat.pk).count() == 3
 
 
-class TestMigrationDuplicateCheck:
-    @staticmethod
-    def _run(apps):
-        import importlib
-        from types import SimpleNamespace
-
-        from django.db import connection
-
-        module = importlib.import_module("seo_suite.contrib.seoobject.migrations.0002_unique_all_sites_rules")
-        return module.check_duplicate_all_sites_rules(apps, SimpleNamespace(connection=connection))
-
-    def test_clean_data_passes(self, SeoObject):
-        from django.apps import apps
+class TestAllSitesUniquenessDetails:
+    def test_site_zero_fails_full_clean(self, SeoObject):
+        from django.contrib.contenttypes.models import ContentType
+        from django.core.exceptions import ValidationError
 
         from tests.testapp.models import Category
 
+        cat = Category.objects.create(name="X")
+        row = SeoObject(content_type=ContentType.objects.get_for_model(cat), object_id=cat.pk, site_id=0)
+        with pytest.raises(ValidationError) as excinfo:
+            row.full_clean()
+        assert "Site 0 is not a valid site" in str(excinfo.value)
+
+    def test_scope_out_of_step_is_refused(self, SeoObject):
+        from django.db import IntegrityError, transaction
+
+        from tests.testapp.models import Category
+
+        row = _make_seoobject(SeoObject, Category.objects.create(name="X"), site_id=2)
+        with pytest.raises(IntegrityError), transaction.atomic():
+            SeoObject._base_manager.filter(pk=row.pk).update(site_id=None)
+
+    def test_update_through_the_manager_keeps_the_scope(self, SeoObject):
+        from tests.testapp.models import Category
+
+        row = _make_seoobject(SeoObject, Category.objects.create(name="X"), site_id=2)
+        SeoObject.objects.filter(pk=row.pk).update(site_id=None)
+        assert SeoObject.objects.values_list("site_scope", flat=True).get(pk=row.pk) == 0
+
+
+def _ct_id():
+    from django.contrib.contenttypes.models import ContentType
+
+    from tests.testapp.models import Category
+
+    ContentType.objects.clear_cache()  # a transactional test's flush may have removed the cached row
+    return ContentType.objects.get_for_model(Category).pk
+
+
+@pytest.mark.django_db(transaction=True)
+class TestMigrationDuplicateCheck:
+    """0002 (0.4.0) refuses all-sites duplicates; 0004 (site_scope constraints) refuses what MySQL let through."""
+
+    APP = "seo_suite_seoobject"
+
+    def test_clean_data_passes(self, SeoObject):
+        from types import SimpleNamespace
+
+        from django.apps import apps
+        from django.db import connection
+
+        from tests.testapp.models import Category
+
+        module = importlib.import_module("seo_suite.contrib.seoobject.migrations.0002_unique_all_sites_rules")
         cat = Category.objects.create(name="X")
         _make_seoobject(SeoObject, cat)
         _make_seoobject(SeoObject, cat, language="en")
         _make_seoobject(SeoObject, cat, site_id=2)
-        assert self._run(apps) is None
+        assert module.check_duplicate_all_sites_rules(apps, SimpleNamespace(connection=connection)) is None
 
-    def test_duplicates_stop_the_migration_with_a_list(self, SeoObject):
-        from django.apps import apps
+    def test_0002_duplicates_stop_the_migration_with_a_list(self):
+        ct = _ct_id()
+        Old = migrate((self.APP, "0001_initial")).get_model(self.APP, "SeoObject")
+        try:
+            Old.objects.create(content_type_id=ct, object_id=1, language="en")
+            Old.objects.create(content_type_id=ct, object_id=1, language="en")
+            Old.objects.create(content_type_id=ct, object_id=2)
+            with pytest.raises(RuntimeError) as excinfo:
+                migrate((self.APP, "0002_unique_all_sites_rules"))
+            message = str(excinfo.value)
+            assert "content_type=testapp.category object_id=1 language='en': 2 rows" in message
+            assert "object_id=2 " not in message
+            assert "run migrate again" in message
+            assert Old.objects.count() == 3  # nothing deleted
+        finally:
+            Old.objects.all().delete()
+            migrate_to_latest()
 
-        from tests.testapp.models import Category
+    def test_0004_duplicates_and_site_zero_stop_the_migration_with_a_list(self):
+        ct = _ct_id()
+        Old = migrate((self.APP, "0003_site_scope")).get_model(self.APP, "SeoObject")
+        try:
+            # MySQL and MariaDB never created the 0.4.0 all-sites constraint.
+            drop_partial_unique("seoobject_unique_object_lang_all_sites")
+            a = Old.objects.create(content_type_id=ct, object_id=1, language="en")
+            b = Old.objects.create(content_type_id=ct, object_id=1, language="en")
+            zero = Old.objects.create(content_type_id=ct, object_id=3, site_id=0)
+            Old.objects.create(content_type_id=ct, object_id=2)
+            with pytest.raises(RuntimeError) as excinfo:
+                migrate((self.APP, "0004_site_scope_constraints"))
+            message = str(excinfo.value)
+            assert (
+                f"content_type=testapp.category object_id=1 all sites language='en': 2 rows, id {a.pk}, {b.pk}"
+                in message
+            )
+            assert f"site_id=0 (not a valid site; set it to blank for all sites): rows with id {zero.pk}" in message
+            assert "object_id=2 " not in message
+            assert "Nothing was changed" in message
+            assert Old.objects.count() == 4  # nothing deleted
+        finally:
+            Old.objects.all().delete()
+            restore_partial_unique(Old, "seoobject_unique_object_lang_all_sites")
+            migrate_to_latest()
 
-        _drop_all_sites_constraint()
-        cat = Category.objects.create(name="X")
-        other = Category.objects.create(name="Y")
-        _make_seoobject(SeoObject, cat, language="en")
-        _make_seoobject(SeoObject, cat, language="en")
-        _make_seoobject(SeoObject, other)
-        with pytest.raises(RuntimeError) as excinfo:
-            self._run(apps)
-        message = str(excinfo.value)
-        assert f"content_type=testapp.category object_id={cat.pk} language='en': 2 rows" in message
-        assert f"object_id={other.pk} " not in message
-        assert "run migrate again" in message
-        assert SeoObject.objects.filter(object_id=cat.pk).count() == 2  # nothing deleted
+    def test_0003_fills_the_scope(self, SeoObject, monkeypatch):
+        module = importlib.import_module("seo_suite.contrib.seoobject.migrations.0003_site_scope")
+        monkeypatch.setattr(module, "BATCH_SIZE", 2)
+        ct = _ct_id()
+        Old = migrate((self.APP, "0002_unique_all_sites_rules")).get_model(self.APP, "SeoObject")
+        try:
+            for i, site in enumerate([None, 1, 2, None, 3]):
+                Old.objects.create(content_type_id=ct, object_id=i + 1, site_id=site)
+            migrate((self.APP, "0003_site_scope"))
+            pairs = list(SeoObject.objects.order_by("object_id").values_list("site_id", "site_scope"))
+            assert pairs == [(None, 0), (1, 1), (2, 2), (None, 0), (3, 3)]
+        finally:
+            SeoObject._base_manager.all().delete()
+            migrate_to_latest()
 
 
 class TestNonIntegerPrimaryKey:

@@ -81,6 +81,10 @@ from .headless import SCHEMA_VERSION, SeoMetadataView, resolve_data, to_data  # 
 # isort: split
 from .decorators import robots_tag, set_robots_header  # noqa: E402
 
+# --- site-verification meta tags ---
+# isort: split
+from .verification import verification_tags  # noqa: E402
+
 if TYPE_CHECKING:  # static view of the lazy names below
     from .admin_actions import PurgeActionsMixin
     from .contrib.base import AbstractSeoColumns
@@ -154,6 +158,8 @@ __all__ = [
     # X-Robots-Tag header
     "robots_tag",
     "set_robots_header",
+    # site-verification meta tags
+    "verification_tags",
     # purging tables that grow
     "delete_in_batches",
     "PurgeResult",

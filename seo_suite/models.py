@@ -14,9 +14,10 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from .conf import get_settings
+from .site_scope import SiteScopeMixin, site_scope, site_scope_check
 
 
-class RobotsTxt(models.Model):
+class RobotsTxt(SiteScopeMixin, models.Model):
     """A single version of ``robots.txt``.
 
     Each edit is a new row, so the full history is retained. Exactly one row per
@@ -27,9 +28,10 @@ class RobotsTxt(models.Model):
     backend, because unique constraints allow multiple NULLs but only one of each
     non-NULL value.
 
-    Version numbers are unique per scope, also enforced by the database: one
-    constraint on ``(site_id, version)`` for site rows and a conditional one on
-    ``version`` for the all-sites scope (NULLs never collide in the first).
+    Version numbers are unique per scope, also enforced by the database: a
+    unique constraint on ``(site_scope, version)``, where ``site_scope`` is 0 for
+    all sites and otherwise the site id (see :mod:`seo_suite.site_scope`), so it
+    holds on every database, MySQL and MariaDB included.
     """
 
     # How many numbers save() tries when a concurrent add took the one it read.
@@ -68,16 +70,12 @@ class RobotsTxt(models.Model):
                 fields=["active_marker"],
                 name="seo_suite_robots_single_active_per_scope",
             ),
+            # site_scope, not the nullable site_id: NULLs never collide in a unique constraint.
             models.UniqueConstraint(
-                fields=["site_id", "version"],
-                name="seo_suite_robots_unique_site_version",
+                fields=["site_scope", "version"],
+                name="seo_suite_robots_unique_scope_version",
             ),
-            # site_id NULL (all sites) is never equal to itself in the constraint above.
-            models.UniqueConstraint(
-                fields=["version"],
-                condition=models.Q(site_id__isnull=True),
-                name="seo_suite_robots_unique_global_version",
-            ),
+            site_scope_check("seo_suite_robots_scope_matches_site"),
         ]
 
     def __str__(self) -> str:
@@ -131,7 +129,9 @@ class RobotsTxt(models.Model):
                 floor = self.version
 
     def _version_taken(self, using) -> bool:
-        return type(self).objects.using(using).filter(site_id=self.site_id, version=self.version).exists()
+        # The same test as the unique constraint, so the retry agrees with it.
+        scope = site_scope(self.site_id)
+        return type(self).objects.using(using).filter(site_scope=scope, version=self.version).exists()
 
     def _active_marker_value(self) -> str | None:
         if not self.is_active:
@@ -141,12 +141,13 @@ class RobotsTxt(models.Model):
     @classmethod
     def _lock_scope(cls, site_id, using) -> None:
         """Lock the scope's rows until the transaction ends (a no-op on SQLite)."""
-        list(cls.objects.using(using).select_for_update().filter(site_id=site_id).values_list("pk", flat=True))
+        rows = cls.objects.using(using).select_for_update().filter(site_scope=site_scope(site_id))
+        list(rows.values_list("pk", flat=True))
 
     @classmethod
     def _next_version(cls, site_id, using=None) -> int:
         qs = cls.objects.using(using) if using else cls.objects
-        current = qs.filter(site_id=site_id).aggregate(m=models.Max("version"))["m"]
+        current = qs.filter(site_scope=site_scope(site_id)).aggregate(m=models.Max("version"))["m"]
         return (current or 0) + 1
 
     def activate(self, username: str = "") -> None:
@@ -163,7 +164,7 @@ class RobotsTxt(models.Model):
             (
                 type(self)
                 .objects.using(using)
-                .filter(site_id=self.site_id, is_active=True)
+                .filter(site_scope=site_scope(self.site_id), is_active=True)
                 .exclude(pk=self.pk)
                 .update(is_active=False, active_marker=None)
             )

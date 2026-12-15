@@ -21,6 +21,8 @@ from .resolver import get_resolver
 from .sites import get_current_site_id
 
 _CACHE_ATTR = "_seo_suite_metadata"
+#: The site id ``resolve_seo`` computed for a request, reused by the verification tags.
+SITE_ID_ATTR = "_seo_suite_site_id"
 
 
 def resolve_seo(request=None, *, view=None, obj=None, language=None, path=None) -> FinalizedSeoMetadata:
@@ -30,6 +32,11 @@ def resolve_seo(request=None, *, view=None, obj=None, language=None, path=None) 
     resolution with no request, such as ``headless.resolve_data(path=...)``.
     """
     site_id = get_current_site_id(request)
+    if request is not None:
+        try:
+            setattr(request, SITE_ID_ATTR, site_id)
+        except Exception:  # noqa: BLE001 - request may be a non-standard object
+            pass
     if language is None:
         language = _current_language(request)
     context = Context(

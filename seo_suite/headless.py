@@ -652,7 +652,10 @@ def _dispatch_wrapped(view_class):
 
 
 def _error(status: int, message: str) -> JsonResponse:
-    return JsonResponse({"error": message}, status=status)
+    response = JsonResponse({"error": message}, status=status)
+    # An API answer about another path: the redirect manager must not replace it.
+    response.seo_suite_no_redirect = True
+    return response
 
 
 class SeoMetadataView(View):
