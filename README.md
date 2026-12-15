@@ -233,7 +233,14 @@ SEO_SUITE_TEST_NO_CONTRIB=1 pytest       # core only
 SEO_SUITE_TEST_PRO=1 pytest              # with a fake extension package
 ruff check seo_suite tests
 tox                                      # full Python × Django matrix
+sh scripts/check-action-pins.sh          # every GitHub Action pinned by commit SHA
 ```
+
+Every remote action in `.github/workflows/` is pinned by full commit SHA with the
+release in a comment, e.g. `uses: actions/checkout@<40-hex SHA> # v7.0.1`; CI rejects
+anything else. To update an action, resolve the release tag to its commit
+(`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`; for an annotated tag, follow it with
+`gh api repos/<owner>/<repo>/git/tags/<sha>`) and change the SHA and the comment together.
 
 ## License
 
