@@ -250,6 +250,29 @@ class TestBacktracking:
             compiled.fullmatch(path)
             assert time.perf_counter() - started < 0.05
 
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            r"/shop(?:/[^/]+){2}",  # the segment shape at its limit
+            r"/(.*)-(.*)x",  # two wide repeats split by a literal they both match
+            r"^/[^/]*" + "(?:a|aa)" * 6 + r"[^/]*c$",  # the alternatives limit next to wide repeats
+            r"/(?:[a-z]+-)?(\d+)",
+        ],
+    )
+    def test_worst_accepted_patterns_are_fast_on_adversarial_paths(self, pattern):
+        assert pattern_problem(pattern) is None
+        compiled = re.compile(pattern)
+        paths = [
+            ("/" + "a" * MAX_REGEX_PATH)[: MAX_REGEX_PATH - 2] + "cX",
+            ("/" + "-" * MAX_REGEX_PATH)[:MAX_REGEX_PATH],
+            ("/" + "/a" * MAX_REGEX_PATH)[:MAX_REGEX_PATH],
+            ("/" + "a-" * MAX_REGEX_PATH)[:MAX_REGEX_PATH],
+        ]
+        for path in paths:
+            started = time.perf_counter()
+            compiled.fullmatch(path)
+            assert time.perf_counter() - started < 0.05
+
     def test_path_cap_is_well_below_the_source_cap(self):
         assert MAX_REGEX_PATH <= 512 < normalise.MAX_LENGTH
 

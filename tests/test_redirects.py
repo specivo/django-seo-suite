@@ -983,12 +983,28 @@ class TestCodeReviewFixes:
         assert pattern_problem(r"^/[^/]*" + "(?:a|aa|aaa)" * 13 + r"[^/]*c$")
         assert pattern_problem(r"^/[^/]*" + "(?:a|aa)" * 12 + r"[^/]*c$")
 
-    def test_delimited_repeats_allowed(self):
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            r"/(?:/[^/]*x[^/]*){20}",  # two repeats in the body: no exemption
+            r"/docs(/[a-z0-9-]+)+",  # a segment repeated without bound: write the segments out
+            r"/(?:/[^/]+){3}",  # three segments count as three wide repeats
+            r"/(?:/[^/]+){2}/(.*)",
+            r"/(?:/.+){2}",  # the inner class can match the literal
+            r"/(?:[^/]+){5}x",
+            r"/(?:[^/]*){20}x",
+        ],
+    )
+    def test_nested_repeats_refused(self, pattern):
+        from seo_suite.contrib.redirects.regex import pattern_problem
+
+        assert pattern_problem(pattern)
+
+    def test_fixed_path_segments_allowed(self):
         from seo_suite.contrib.redirects.regex import pattern_problem
 
         assert pattern_problem(r"/shop(?:/[^/]+){2}") is None
-        assert pattern_problem(r"/docs(/[a-z0-9-]+)+") is None
-        assert pattern_problem(r"/(?:/.+)+x")  # the inner repeat can match the delimiter
+        assert pattern_problem(r"/archive/[0-9]{4}/([0-9]{2})") is None
 
     def test_stored_refused_regex_is_not_run(self, caplog):
         Redirect.objects.bulk_create([Redirect(source=r"/(?:[^/]*){20}x", target="/n/", match_type="regex")])

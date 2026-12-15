@@ -18,8 +18,11 @@ time when :func:`pattern_problem` finds a shape that can backtrack:
 - narrow repeats (``?``, ``{1,4}``) and alternatives (``a|aa``) whose combinations
   exceed :data:`MAX_NARROW_PRODUCT` (:data:`MAX_NARROW_PRODUCT_WITH_WIDE` next to a wide repeat).
 
-A repeated group that starts with a literal its inner repeats cannot match, as
-in ``(?:/[^/]+)+``, splits at that literal and is allowed.
+No variable repeat may sit inside a repeat that can run more than once, with
+one exception: a path segment repeated a fixed small number of times,
+``(?:/[^/]+){2}`` (one literal, then one repeat of a single class that excludes
+it), which counts as that many wide repeats. ``(/[a-z]+)+`` is refused: write
+the segments out.
 
 With at most two wide repeats, the worst case is quadratic in the path length,
 and the path is at most :data:`MAX_REGEX_PATH` characters. The heuristic is
@@ -192,32 +195,33 @@ def _branches_overlap(branches) -> bool:
 _SINGLE_CHAR = {"LITERAL", "NOT_LITERAL", "ANY", "IN"}
 
 
-def _delimiter(body):
-    """The literal character a repeated body starts with, or ``None``."""
-    for item in body:
-        if _op(item) == "AT":
-            continue
-        if _op(item) == "SUBPATTERN":
-            return _delimiter(item[1][-1])
-        return chr(item[1]) if _op(item) == "LITERAL" else None
-    return None
-
-
-def _separated(inner, delimiter: str | None) -> bool:
-    """``inner`` repeats one character class that cannot match ``delimiter``: iterations
-    split at the delimiter, so ``(?:/[^/]+)+`` stays linear."""
-    body = inner[1][2]
-    if delimiter is None or len(body) != 1 or _op(body[0]) not in _SINGLE_CHAR:
+def _segment_shape(item) -> bool:
+    """``(?:/[^/]+){n}``: a group whose body is one literal and one repeat of a single
+    character class that excludes it. The only shape allowed to hold a variable repeat
+    inside a repeat; it counts as ``n`` wide repeats (see :func:`_segment_weight`)."""
+    body = item[1][2]
+    while len(body) == 1 and _op(body[0]) == "SUBPATTERN":
+        body = body[0][1][-1]
+    if len(body) != 2 or _op(body[0]) != "LITERAL" or not _is_variable_repeat(body[1]):
         return False
-    return delimiter not in _first_chars(body)
+    inner = body[1][1][2]
+    return len(inner) == 1 and _op(inner[0]) in _SINGLE_CHAR and chr(body[0][1]) not in _first_chars(inner)
+
+
+def _segment_weight(parsed) -> int:
+    """Extra wide repeats the segment shapes add: their inner repeat runs ``n`` times, not once."""
+    return sum(item[1][1] - 1 for item in _walk(parsed) if _op(item) in _REPEATS and _segment_shape(item))
 
 
 def _repeat_problem(item) -> str | None:
     if item[1][1] <= 1:
         return None
-    delimiter = _delimiter(item[1][2])
+    if _segment_shape(item):
+        if item[1][1] == _MAXREPEAT or item[1][1] > MAX_WIDE_REPEATS:
+            return _("repeat a path segment at most %(count)s times, as in (?:/[^/]+){2}") % {"count": MAX_WIDE_REPEATS}
+        return None
     for inner in _walk(item[1][2]):
-        if _is_variable_repeat(inner) and not _separated(inner, delimiter):
+        if _is_variable_repeat(inner):
             return _("a repeated group contains another variable repeat, as in (a+)+")
         if _op(inner) == "BRANCH" and _branches_overlap(inner[1][1]):
             return _("a repeated group contains alternatives that may start alike, as in (a|ab)*")
@@ -260,9 +264,9 @@ def _alternatives(parsed) -> int:
     return product
 
 
-def _size_problem(repeats, alternatives: int = 1) -> str | None:
+def _size_problem(repeats, alternatives: int = 1, extra_wide: int = 0) -> str | None:
     wide = [item for item in repeats if _span(item) > WIDE_SPAN]
-    if len(wide) > MAX_WIDE_REPEATS:
+    if len(wide) + extra_wide > MAX_WIDE_REPEATS:
         return _(
             "more than %(count)s open-ended repeats (*, +, {n,} or a range wider than %(span)s); "
             "match fixed parts literally or use bounded ranges"
@@ -287,7 +291,7 @@ def _structure_problem(parsed) -> str | None:
             if problem:
                 return problem
     repeats = [item for item in _walk(parsed) if _is_variable_repeat(item)]
-    return _adjacent_problem(parsed) or _size_problem(repeats, _alternatives(parsed))
+    return _adjacent_problem(parsed) or _size_problem(repeats, _alternatives(parsed), _segment_weight(parsed))
 
 
 def pattern_problem(pattern: str) -> str | None:
