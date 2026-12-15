@@ -48,7 +48,7 @@ dev = [
 [project.entry-points."seo_suite.extensions"]
 
 [project.urls]
-Homepage = "https://github.com/specivo/django-seo-suite"
+Homepage = "https://specivo.io/django-seo-suite/"
 Documentation = "https://specivo.io/docs/django-seo-suite/"
 Repository = "https://github.com/specivo/django-seo-suite"
 Changelog = "https://github.com/specivo/django-seo-suite/blob/main/CHANGELOG.md"
