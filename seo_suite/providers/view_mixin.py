@@ -47,10 +47,12 @@ class SeoViewMixin:
     #: public metadata may be served for this view's URL, or ``None`` for a draft, an
     #: unpublished or a missing object (the headless view then answers 404). It runs
     #: after ``setup()`` and instead of ``dispatch()``, so it must do the publication
-    #: check itself. Left as ``None``, the headless view serves only the global, site,
+    #: check itself. Left as ``None``, the headless view answers 404, or, with its
+    #: ``partial = True`` and ``seo_headless_public = True`` here, only the global, site,
     #: path-rule and provider layers (``"partial": true``). A view with an access mixin
     #: (``LoginRequiredMixin``...) or wrapped in a decorator gets 404 there unless it sets
-    #: ``seo_headless_public = True``.
+    #: ``seo_headless_public = True``; under ``LoginRequiredMiddleware`` only views
+    #: marked ``login_not_required`` answer.
     get_seo_headless_object = None
 
     def get_seo_metadata(self, context=None) -> SeoMetadata:
