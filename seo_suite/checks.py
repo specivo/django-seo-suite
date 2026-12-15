@@ -18,6 +18,10 @@ ID                        Level    Condition
 ``seo_suite.W004``        Warning  ``SEO_SUITE`` has a key the package does not know
 ``seo_suite.W005``        Warning  a ``DEFAULT_SCHEMA_PROFILES`` key is not a registered profile
 ``seo_suite.W006``        Warning  a cache TTL is set but the cache backend is ``DummyCache``
+``seo_suite.E030``        Error    an ``INDEXING_GUARD*`` key has the wrong type
+``seo_suite.W030``        Warning  ``INDEXING_GUARD`` is ``True`` (only under ``check --deploy``)
+``seo_suite.W031``        Warning  ``INDEXING_GUARD_HOSTS`` is set while the guard is off
+``seo_suite.W032``        Warning  the guard is on but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
 ========================  =======  ===========================================================
 """
 
@@ -317,6 +321,102 @@ def check_default_schema_profiles(app_configs=None, **kwargs) -> list[checks.Che
     ]
 
 
+# --- non-production indexing guard (E030, W030-W032) -------------------------------
+
+_GUARD_BOOL_KEYS = ("INDEXING_GUARD", "INDEXING_GUARD_ROBOTS_TXT")
+_ROBOTS_TAG_MIDDLEWARE = "seo_suite.middleware.RobotsTagMiddleware"
+
+
+def _is_host_list(value: Any) -> bool:
+    return isinstance(value, (list, tuple, set, frozenset)) and all(isinstance(entry, str) and entry for entry in value)
+
+
+def check_indexing_guard_types(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E030: the guard keys must have the right type (a wrong value fails silently)."""
+    messages: list[checks.CheckMessage] = []
+    for key in _GUARD_BOOL_KEYS:
+        value = _raw(key)
+        if not isinstance(value, bool):
+            messages.append(
+                checks.Error(
+                    f"SEO_SUITE[{key!r}] = {value!r} is not a bool.",
+                    hint="Use True or False. Only the value True switches the indexing guard on; "
+                    "convert environment variables explicitly, e.g. os.environ.get('X') == '1'.",
+                    id="seo_suite.E030",
+                )
+            )
+    hosts = _raw("INDEXING_GUARD_HOSTS")
+    if not _is_host_list(hosts):
+        messages.append(
+            checks.Error(
+                f"SEO_SUITE['INDEXING_GUARD_HOSTS'] = {hosts!r} is not a list of host names.",
+                hint="Use a list of non-empty strings in ALLOWED_HOSTS syntax, e.g. ['staging.example.com'].",
+                id="seo_suite.E030",
+            )
+        )
+    return messages
+
+
+def _has_robots_tag_middleware() -> bool:
+    from django.conf import settings
+
+    from .middleware import RobotsTagMiddleware
+
+    for entry in getattr(settings, "MIDDLEWARE", None) or []:
+        if entry == _ROBOTS_TAG_MIDDLEWARE:
+            return True
+        obj, _error = _load(entry)
+        if isinstance(obj, type) and issubclass(obj, RobotsTagMiddleware):
+            return True
+    return False
+
+
+def check_indexing_guard_config(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W031 / W032: a host list with the guard off; the guard on without the middleware."""
+    enabled = _raw("INDEXING_GUARD") is True
+    if not enabled:
+        if _raw("INDEXING_GUARD_HOSTS"):
+            return [
+                checks.Warning(
+                    "SEO_SUITE['INDEXING_GUARD_HOSTS'] is set but INDEXING_GUARD is not True, so it has no effect.",
+                    hint="Set INDEXING_GUARD = True on the deployments that should not be indexed.",
+                    id="seo_suite.W031",
+                )
+            ]
+        return []
+    if _has_robots_tag_middleware():
+        return []
+    return [
+        checks.Warning(
+            "The indexing guard is on but RobotsTagMiddleware is not in MIDDLEWARE.",
+            hint=f"Add {_ROBOTS_TAG_MIDDLEWARE!r} to MIDDLEWARE so that non-HTML responses "
+            "(files, JSON, PDFs) also carry X-Robots-Tag: noindex, nofollow.",
+            id="seo_suite.W032",
+        )
+    ]
+
+
+def check_indexing_guard_deploy(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W030 (``check --deploy`` only): the guard is on for every host.
+
+    In host mode (a non-empty ``INDEXING_GUARD_HOSTS``) the guard is meant to be on
+    in the production process too, and unlisted hosts are never blocked, so a
+    warning there would only teach people to silence it.
+    """
+    from .guard import guards_every_host
+
+    if not guards_every_host():
+        return []
+    return [
+        checks.Warning(
+            "SEO_SUITE['INDEXING_GUARD'] is True: if this is production, search engines are being told "
+            "not to index it.",
+            hint="Switch the guard on only in staging and test settings.",
+            id="seo_suite.W030",
+        )
+    ]
+
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -327,10 +427,17 @@ ALL_CHECKS = (
     check_context_processor,
     check_unknown_settings,
     check_default_schema_profiles,
+    check_indexing_guard_types,
+    check_indexing_guard_config,
 )
+
+#: Checks that run only under ``manage.py check --deploy``.
+DEPLOY_CHECKS = (check_indexing_guard_deploy,)
 
 
 def register_checks() -> None:
     """Register every check under the ``seo_suite`` tag (called from ``AppConfig.ready``)."""
     for check in ALL_CHECKS:
         checks.register(check, TAG)
+    for check in DEPLOY_CHECKS:
+        checks.register(check, TAG, deploy=True)

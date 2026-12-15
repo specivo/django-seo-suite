@@ -62,6 +62,10 @@ from .signals import (  # noqa: E402
     seo_metadata_resolved,
 )
 
+# --- non-production indexing guard ---
+# isort: split
+from .guard import apply_indexing_guard, indexing_blocked  # noqa: E402
+
 if TYPE_CHECKING:  # static view of the lazy names below
     from .contrib.base import AbstractSeoColumns
     from .contrib.seoobject.abstract import AbstractSeoObject
@@ -118,6 +122,9 @@ __all__ = [
     "AbstractSeoObject",
     # discovery
     "autodiscover_extensions",
+    # non-production indexing guard
+    "indexing_blocked",
+    "apply_indexing_guard",
 ]
 
 

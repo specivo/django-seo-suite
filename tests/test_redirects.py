@@ -460,12 +460,16 @@ def _middleware():
     return list(settings.MIDDLEWARE)
 
 
+def _others():
+    return [m for m in _middleware() if m != MIDDLEWARE]
+
+
 class TestMiddlewareOrder:
     """Placed first, the middleware sees the final status: Django's own 404 fixes win."""
 
     def test_append_slash_wins(self, client):
         rule("/en/about", target="/elsewhere/")
-        stack = [MIDDLEWARE, "django.middleware.common.CommonMiddleware", *_middleware()[1:]]
+        stack = [MIDDLEWARE, "django.middleware.common.CommonMiddleware", *_others()]
         with override_settings(MIDDLEWARE=stack, APPEND_SLASH=True):
             response = client.get("/en/about")
         assert response.status_code == 301
@@ -473,7 +477,7 @@ class TestMiddlewareOrder:
 
     def test_locale_redirect_wins(self, client):
         rule("/about", target="/elsewhere/")
-        stack = [MIDDLEWARE, *_middleware()[1:], "django.middleware.locale.LocaleMiddleware"]
+        stack = [MIDDLEWARE, *_others(), "django.middleware.locale.LocaleMiddleware"]
         with override_settings(MIDDLEWARE=stack):
             response = client.get("/about/")
         assert response.status_code == 302
@@ -484,7 +488,7 @@ class TestMiddlewareOrder:
         stack = [
             MIDDLEWARE,
             "django.middleware.common.CommonMiddleware",
-            *_middleware()[1:],
+            *_others(),
             "django.middleware.locale.LocaleMiddleware",
         ]
         with override_settings(MIDDLEWARE=stack, APPEND_SLASH=True):
