@@ -1,4 +1,4 @@
-"""The free JSON-LD schema-profile library.
+"""The built-in JSON-LD schema-profile library.
 
 Profiles registered here are available to every project out of the box::
 
@@ -17,9 +17,14 @@ they read object fields directly.
 from __future__ import annotations
 
 import datetime
+import inspect
+import logging
 from typing import Any
 
+from ..canonical import _is_absolute, absolutize
 from .registry import SchemaProfile, schema_registry
+
+logger = logging.getLogger("seo_suite")
 
 SCHEMA_CONTEXT = "https://schema.org"
 
@@ -43,21 +48,47 @@ def _read(obj: Any, *names: str) -> Any:
     return None
 
 
+def _hook_takes_context(hook) -> bool:
+    """True when ``hook`` accepts ``(key, context)``; False when it only takes ``(key)``.
+
+    Decided from the signature once, instead of retrying on ``TypeError`` (which
+    would also swallow a ``TypeError`` raised inside the hook and call it twice).
+    Two or more positional parameters, or ``*args``, mean ``(key, context)``.
+    """
+    try:
+        params = inspect.signature(hook).parameters.values()
+    except (TypeError, ValueError):  # builtins / C callables without a signature
+        return True
+    positional = 0
+    for param in params:
+        if param.kind is inspect.Parameter.VAR_POSITIONAL:
+            return True
+        if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            positional += 1
+    return positional >= 2
+
+
+def _call_hook(obj: Any, name: str, key: str, context) -> Any:
+    """Call ``obj.<name>`` with ``(key, context)`` or ``(key)``; log and return ``None`` on error."""
+    hook = getattr(obj, name, None)
+    if not callable(hook):
+        return None
+    try:
+        if _hook_takes_context(hook):
+            return hook(key, context)
+        return hook(key)
+    except Exception:  # noqa: BLE001 - a bad hook must not break the page
+        logger.exception("%s(%r) on %r failed", name, key, obj)
+        return None
+
+
 def _schema_overrides(obj: Any, key: str, context) -> dict:
-    hook = getattr(obj, "get_schema_data", None)
-    if callable(hook):
-        try:
-            data = hook(key, context)
-        except TypeError:
-            data = hook(key)
-        except Exception:  # noqa: BLE001
-            return {}
-        return data or {}
-    return {}
+    """Fields from the optional ``get_schema_data(key[, context])`` hook (else ``{}``)."""
+    return _call_hook(obj, "get_schema_data", key, context) or {}
 
 
 def _schema_image(obj: Any, key: str, context) -> Any:
-    """Optional ``get_schema_image`` hook value for ``key`` (else ``None``).
+    """Optional ``get_schema_image(key[, context])`` hook value for ``key`` (else ``None``).
 
     Returned verbatim — a string URL, an ``ImageObject`` dict, or a list of
     either. The ``key`` argument lets a project switch images on per profile by
@@ -65,27 +96,20 @@ def _schema_image(obj: Any, key: str, context) -> Any:
     backends, dimension probes) run at resolve time, so the value rides the
     object resolution cache when ``CACHE_TTL`` is enabled.
     """
-    hook = getattr(obj, "get_schema_image", None)
-    if not callable(hook):
-        return None
-    try:
-        return hook(key, context)
-    except TypeError:
-        return hook(key)
-    except Exception:  # noqa: BLE001 - a bad hook must not break the page
-        return None
+    return _call_hook(obj, "get_schema_image", key, context)
 
 
 def _canonical(obj: Any, context) -> Any:
     url = _read(obj, "get_absolute_url")
     if not url:
         return None
-    request = getattr(context, "request", None)
-    if request is not None and url.startswith("/"):
-        from ..canonical import make_canonicalizer
+    return absolutize(url, context)
 
-        return make_canonicalizer(context)(url)
-    return url
+
+def _site_url(context) -> str | None:
+    """Absolute home URL from ``CANONICAL_DOMAIN`` or the request, else ``None``."""
+    url = absolutize("/", context)
+    return url if _is_absolute(url) else None
 
 
 class _BaseProfile(SchemaProfile):
@@ -141,9 +165,9 @@ class WebSiteProfile(_BaseProfile):
         name = og.get("site_name") or _read(obj, "site_name")
         if name:
             data["name"] = name
-        request = getattr(context, "request", None)
-        if request is not None:
-            data["url"] = request.build_absolute_uri("/")
+        url = _site_url(context)
+        if url:
+            data["url"] = url
 
     def _is_meaningful(self, data):
         return True
@@ -160,9 +184,9 @@ class OrganizationProfile(_BaseProfile):
         name = og.get("site_name") or _read(obj, "name")
         if name:
             data["name"] = name
-        request = getattr(context, "request", None)
-        if request is not None:
-            data["url"] = request.build_absolute_uri("/")
+        url = _site_url(context)
+        if url:
+            data["url"] = url
 
 
 class PersonProfile(_BaseProfile):
@@ -193,7 +217,7 @@ class BreadcrumbListProfile(_BaseProfile):
                 continue
             element = {"@type": "ListItem", "position": position, "name": name}
             if url:
-                element["item"] = url
+                element["item"] = absolutize(url, context)
             items.append(element)
         if items:
             data["itemListElement"] = items
@@ -223,7 +247,7 @@ class ArticleProfile(_BaseProfile):
             data["description"] = desc
         image = _read(obj, "og_image", "image", "cover_image", "thumbnail")
         if image:
-            data["image"] = image
+            data["image"] = absolutize(image, context)
         published = _read(obj, "date_published", "published_at", "published", "pub_date", "created")
         if published:
             data["datePublished"] = _isoformat(published)
@@ -286,7 +310,7 @@ class ProductProfile(_BaseProfile):
             data["description"] = desc
         image = _read(obj, "og_image", "image", "cover_image")
         if image:
-            data["image"] = image
+            data["image"] = absolutize(image, context)
         sku = _read(obj, "sku")
         if sku:
             data["sku"] = sku

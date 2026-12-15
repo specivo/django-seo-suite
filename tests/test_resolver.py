@@ -5,8 +5,11 @@ from django.test import override_settings
 
 from seo_suite.metadata import SeoMetadata
 from seo_suite.providers import (
+    PRECEDENCE_GLOBAL,
     PRECEDENCE_OBJECT,
     PRECEDENCE_PATH,
+    PRECEDENCE_SITE,
+    PRECEDENCE_VIEW,
     Context,
     Provider,
 )
@@ -96,6 +99,64 @@ class TestPrecedence:
         assert result2.title == "object"  # object (40) still wins over ext (35)
 
 
+class TestSocialMergeThroughResolver:
+    """Image precedence and explicit empties end to end (resolver + template)."""
+
+    @staticmethod
+    def _render(result):
+        from django.template import Context as TplContext
+        from django.template import Template
+
+        return Template("{% load seo_suite %}{% seo_head %}").render(TplContext({"seo": result}))
+
+    def test_object_image_beats_default_og_image(self, resolver):
+        with override_settings(SEO_SUITE={"DEFAULTS": {"og": {"image": "/default.png"}}}):
+            obj = _DummyObject(SeoMetadata.partial(og_image="/obj.png"))
+            result = resolver.resolve(Context(path="/", object=obj))
+        out = self._render(result)
+        assert '<meta property="og:image" content="/obj.png">' in out
+        assert '<meta name="twitter:image" content="/obj.png">' in out
+        assert "/default.png" not in out
+
+    def test_view_empty_og_image_clears_object_image(self, resolver):
+        from django.views.generic import TemplateView
+
+        from seo_suite.providers.view_mixin import SeoViewMixin
+
+        class _View(SeoViewMixin, TemplateView):
+            seo_og_image = ""
+
+        obj = _DummyObject(SeoMetadata.partial(og_image="/obj.png", title="T"))
+        with override_settings(SEO_SUITE={"DEFAULTS": {"og": {"image": "/default.png"}}}):
+            result = resolver.resolve(Context(path="/", object=obj, view=_View()))
+        out = self._render(result)
+        assert "og:image" not in out
+        assert "twitter:image" not in out
+        assert '<meta name="twitter:card" content="summary">' in out
+
+    def test_view_jsonld_none_drops_object_profiles(self, resolver):
+        obj = _DummyObject(SeoMetadata.partial(jsonld=[{"@type": "Article"}]))
+        view = _DummyObject(SeoMetadata.partial(jsonld=None))
+        result = resolver.resolve(Context(path="/", object=obj, view=view))
+        assert result.jsonld == []
+
+    def test_view_jsonld_list_still_accumulates(self, resolver):
+        obj = _DummyObject(SeoMetadata.partial(jsonld=[{"@type": "Article"}]))
+        view = _DummyObject(SeoMetadata.partial(jsonld=[{"@type": "BreadcrumbList"}]))
+        result = resolver.resolve(Context(path="/", object=obj, view=view))
+        assert result.jsonld == [{"@type": "Article"}, {"@type": "BreadcrumbList"}]
+
+    def test_layer_above_og_clear_sets_keys_again(self, resolver):
+        provider_registry.register(
+            _StubProvider(SeoMetadata.partial(og={"type": "article", "site_name": "Acme"}), PRECEDENCE_PATH)
+        )
+        obj = _DummyObject(SeoMetadata.partial(og=None))
+        view = _DummyObject(SeoMetadata.partial(og={"type": "website"}))
+        result = resolver.resolve(Context(path="/", object=obj, view=view))
+        assert result.og.get("type") == "website"
+        assert "site_name" not in result.og
+
+
 class TestProviderDiscovery:
     def test_no_registry_providers_means_no_db_layer(self, resolver):
         assert len(provider_registry) == 0
@@ -164,3 +225,112 @@ class TestBaseResolverContract:
     def test_base_collect_layers_not_implemented(self):
         with pytest.raises(NotImplementedError):
             BaseResolver().resolve(Context(path="/"))
+
+
+class _LayerView:
+    def __init__(self, metadata):
+        self._md = metadata
+
+    def get_seo_metadata(self, context):
+        return self._md
+
+
+LAYER_SETTINGS = {
+    "DEFAULTS": {"title": "global"},
+    "SITE_DEFAULTS": {None: {"title": "site"}, 7: {"title": "site-7"}},
+}
+
+
+def _all_layers_context(site_id=None):
+    provider_registry.register(_StubProvider(SeoMetadata.partial(title="early"), 5), name="p5")
+    provider_registry.register(_StubProvider(SeoMetadata.partial(title="path"), PRECEDENCE_PATH), name="p30")
+    provider_registry.register(_StubProvider(SeoMetadata.partial(title="ext"), 35), name="p35")
+    provider_registry.register(_StubProvider(SeoMetadata.partial(title="prov50"), PRECEDENCE_VIEW), name="p50")
+    obj = _DummyObject(SeoMetadata.partial(title="object"))
+    view = _LayerView(SeoMetadata.partial(title="view"))
+    return Context(path="/", object=obj, view=view, site_id=site_id)
+
+
+class TestLayerOrderPinned:
+    """Pins the exact (priority, layer) order of ``collect_layers`` for all five layer kinds."""
+
+    def test_full_layer_order(self):
+        context = _all_layers_context()
+        with override_settings(SEO_SUITE=LAYER_SETTINGS):
+            layers = Resolver().collect_layers(context)
+        assert [(prio, md.title) for prio, md in layers] == [
+            (5, "early"),
+            (PRECEDENCE_GLOBAL, "global"),
+            (PRECEDENCE_SITE, "site"),
+            (PRECEDENCE_PATH, "path"),
+            (35, "ext"),
+            (PRECEDENCE_OBJECT, "object"),
+            # Equal priority: the registry provider was collected before the view (stable sort).
+            (PRECEDENCE_VIEW, "prov50"),
+            (PRECEDENCE_VIEW, "view"),
+        ]
+
+    def test_site_specific_layer_preferred(self):
+        context = _all_layers_context(site_id=7)
+        with override_settings(SEO_SUITE=LAYER_SETTINGS):
+            layers = Resolver().collect_layers(context)
+        assert (PRECEDENCE_SITE, "site-7") in [(prio, md.title) for prio, md in layers]
+
+
+class _SiteOnlyResolver(Resolver):
+    def get_site_layer(self, context):
+        return SeoMetadata.partial(title="custom-site", meta_description="custom-site-desc")
+
+
+class TestLayerHooks:
+    def test_overriding_only_site_layer_changes_only_site_layer(self):
+        context = _all_layers_context()
+        with override_settings(SEO_SUITE=LAYER_SETTINGS):
+            base = Resolver().collect_layers(context)
+            custom = _SiteOnlyResolver().collect_layers(context)
+        assert len(base) == len(custom)
+        for (bp, bmd), (cp, cmd) in zip(base, custom, strict=True):
+            assert bp == cp
+            if bp == PRECEDENCE_SITE:
+                assert cmd.title == "custom-site"
+                assert cmd.meta_description == "custom-site-desc"
+            else:
+                assert cmd == bmd
+
+    def test_each_hook_returns_its_layer(self):
+        context = _all_layers_context()
+        r = Resolver()
+        with override_settings(SEO_SUITE=LAYER_SETTINGS):
+            assert r.get_global_layer(context).title == "global"
+            assert r.get_site_layer(context).title == "site"
+            assert [(p, md.title) for p, md in r.get_provider_layers(context)] == [
+                (5, "early"),
+                (PRECEDENCE_PATH, "path"),
+                (35, "ext"),
+                (PRECEDENCE_VIEW, "prov50"),
+            ]
+            assert r.get_object_layer(context).title == "object"
+            assert r.get_view_layer(context).title == "view"
+
+    def test_hook_returning_none_drops_layer(self):
+        class _NoGlobal(Resolver):
+            def get_global_layer(self, context):
+                return None
+
+        with override_settings(SEO_SUITE=LAYER_SETTINGS):
+            layers = _NoGlobal().collect_layers(Context(path="/"))
+        assert [prio for prio, _md in layers] == [PRECEDENCE_SITE]
+
+    def test_no_object_or_view_means_no_layer(self):
+        r = Resolver()
+        assert r.get_object_layer(Context(path="/")) is None
+        assert r.get_view_layer(Context(path="/")) is None
+
+
+class TestGetResolverExactType:
+    def test_switching_back_to_base_class_takes_effect(self):
+        reset_resolver()
+        with override_settings(SEO_SUITE={"RESOLVER_CLASS": "tests.test_resolver.CustomResolver"}):
+            assert type(get_resolver()) is CustomResolver
+        assert type(get_resolver()) is Resolver
+        reset_resolver()

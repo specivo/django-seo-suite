@@ -13,6 +13,23 @@ Three-state fields are the crux of the design. Every field defaults to the
   nothing (e.g. a page that deliberately emits no meta description).
 
 This distinction is why fields cannot simply default to ``None``.
+
+The three states hold for every field kind:
+
+* scalars: the higher value wins unless it is ``UNSET``.
+* ``og`` / ``twitter`` (dicts): deep-merged key by key. ``None`` for the whole
+  dict clears it (the result is ``{}``); ``{}`` changes nothing; a key set to
+  ``None`` clears only that key.
+* ``jsonld`` / ``extra_head`` (lists): accumulated, lower entries then higher.
+  ``None`` clears what came from below (the result is ``[]``); ``[]`` adds
+  nothing.
+* ``hreflang``: replaced wholesale by the higher layer.
+* ``og_image``: a layer that sets it (to a value or an explicit empty) writes it
+  into the merged ``og['image']`` and ``twitter['image']``, overriding every
+  lower layer, unless the same layer also sets that dict's ``image`` key (the
+  explicit key wins within a layer). An explicit empty removes the image.
+
+A clear only affects the layers below; a still higher layer can set values again.
 """
 
 from __future__ import annotations
@@ -92,23 +109,21 @@ class SeoMetadata:
         """Merge two layers; ``higher`` wins per-field where it has an opinion.
 
         Scalars: higher wins unless UNSET (so explicit None/"" overrides).
-        og/twitter: deep-merged key by key (UNSET values skipped).
+        og/twitter: deep-merged key by key (UNSET values skipped); ``None``
+        clears the whole dict, ``{}`` changes nothing.
         hreflang: replaced wholesale when higher provides a list.
-        jsonld/extra_head: accumulated (lower then higher).
+        jsonld/extra_head: accumulated (lower then higher); ``None`` clears the
+        lower entries, ``[]`` adds nothing.
+        og_image: merged as a scalar, and when ``higher`` sets it (value or
+        explicit empty) it is also written into the merged ``og['image']`` and
+        ``twitter['image']`` so it beats any lower layer's image. A dict of the
+        same layer that sets its own ``image`` key keeps that key. An explicit
+        empty is written as ``None``, which clears the image.
         """
-        merged: dict[str, Any] = {}
-        for f in fields(cls):
-            name = f.name
-            lo = getattr(lower, name)
-            hi = getattr(higher, name)
-            if name in _DICT_FIELDS:
-                merged[name] = _merge_dict(lo, hi)
-            elif name in _ACCUMULATE_FIELDS:
-                merged[name] = _merge_accumulate(lo, hi)
-            elif name in _REPLACE_LIST_FIELDS:
-                merged[name] = hi if hi is not UNSET else lo
-            else:
-                merged[name] = hi if hi is not UNSET else lo
+        merged = {
+            f.name: _merge_field(f.name, getattr(lower, f.name), getattr(higher, f.name)) for f in fields(cls)
+        }
+        _apply_og_image(merged, higher)
         return cls(**merged)
 
     @classmethod
@@ -125,42 +140,36 @@ class SeoMetadata:
     def finalize(self, *, canonicalizer=None) -> FinalizedSeoMetadata:
         """Resolve derived values and turn UNSET into render-ready blanks.
 
-        * folds ``og_image`` into ``og['image']`` / ``twitter['image']``,
-        * defaults ``twitter['card']`` based on image presence,
-        * absolutizes ``canonical_url`` via the optional ``canonicalizer``,
+        * folds ``og_image`` into ``og['image']`` / ``twitter['image']`` when
+          the dict has no ``image`` key (a fallback for metadata finalized
+          without going through ``merge``; ``merge`` already wrote the image
+          of the highest layer that set one, or ``None`` to clear it),
+        * auto-fills ``og`` title/description/url and ``twitter``
+          title/description from page-level values when blank,
+        * drops ``og`` / ``twitter`` keys whose value is ``None`` or ``""``
+          (explicit empties render nothing),
+        * defaults ``twitter['card']`` based on image presence (``summary``
+          when the image was cleared),
+        * absolutizes ``canonical_url`` and the final ``og['image']``,
+          ``og['url']`` and ``twitter['image']`` via the optional
+          ``canonicalizer`` (non-string and ``data:`` values are left alone),
         * converts remaining UNSET scalars to ``None`` and lists/dicts to empty.
         """
         title = _clean(self.title)
         description = _clean(self.meta_description)
+        canonical = _finalize_canonical(self.canonical_url, canonicalizer)
 
-        canonical = _clean(self.canonical_url)
-        if canonical and canonicalizer is not None:
-            canonical = canonicalizer(canonical)
-
-        og = dict(self.og) if isinstance(self.og, dict) else {}
-        twitter = dict(self.twitter) if isinstance(self.twitter, dict) else {}
+        og = _as_dict(self.og)
+        twitter = _as_dict(self.twitter)
         image = self.og_image if self.og_image not in (UNSET, None, "") else og.get("image")
 
-        if image and not og.get("image"):
-            og["image"] = image
-        # Auto-populate the obvious social fields from page-level metadata so a
-        # minimal page still produces decent OG/Twitter output. Explicit og/twitter
-        # values always win (we only fill blanks).
-        if title and not og.get("title"):
-            og["title"] = title
-        if description and not og.get("description"):
-            og["description"] = description
-        if canonical and not og.get("url"):
-            og["url"] = canonical
+        _fill_og(og, image=image, title=title, description=description, canonical=canonical)
+        _fill_twitter(twitter, og, image=image)
 
-        if image and not twitter.get("image"):
-            twitter["image"] = image
-        if not twitter.get("title") and og.get("title"):
-            twitter["title"] = og["title"]
-        if not twitter.get("description") and og.get("description"):
-            twitter["description"] = og["description"]
-        if "card" not in twitter or twitter.get("card") in (None, ""):
-            twitter["card"] = "summary_large_image" if (twitter.get("image") or og.get("image")) else "summary"
+        og = _drop_empty(og)
+        twitter = _drop_empty(twitter)
+        _default_twitter_card(twitter, og)
+        _absolutize_social(og, twitter, canonicalizer)
 
         return FinalizedSeoMetadata(
             title=title,
@@ -170,11 +179,11 @@ class SeoMetadata:
             meta_keywords=_clean(self.meta_keywords),
             robots=_clean(self.robots),
             canonical_url=canonical,
-            hreflang=list(self.hreflang) if isinstance(self.hreflang, list) else [],
+            hreflang=_as_list(self.hreflang),
             og=og,
             twitter=twitter,
-            jsonld=list(self.jsonld) if isinstance(self.jsonld, list) else [],
-            extra_head=list(self.extra_head) if isinstance(self.extra_head, list) else [],
+            jsonld=_as_list(self.jsonld),
+            extra_head=_as_list(self.extra_head),
         )
 
     def with_values(self, **kwargs: Any) -> SeoMetadata:
@@ -187,9 +196,115 @@ def _clean(value: Any) -> Any:
     return None if value is UNSET else value
 
 
+def _drop_empty(data: dict) -> dict:
+    """Remove keys whose value is an explicit empty (``None``/``""``) or UNSET."""
+    return {key: value for key, value in data.items() if not (value is UNSET or value is None or value == "")}
+
+
+def _as_dict(value: Any) -> dict:
+    """A shallow copy of ``value`` if it is a dict, else ``{}``."""
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list:
+    """A shallow copy of ``value`` if it is a list, else ``[]``."""
+    return list(value) if isinstance(value, list) else []
+
+
+# ------------------------------------------------------------- merge steps
+def _merge_field(name: str, lo: Any, hi: Any) -> Any:
+    """Merge one field by its kind: dict deep-merge, list accumulate, else higher wins."""
+    if name in _DICT_FIELDS:
+        return _merge_dict(lo, hi)
+    if name in _ACCUMULATE_FIELDS:
+        return _merge_accumulate(lo, hi)
+    # Scalars and replace-wholesale lists (``_REPLACE_LIST_FIELDS``): higher wins unless UNSET.
+    return hi if hi is not UNSET else lo
+
+
+def _apply_og_image(merged: dict[str, Any], higher: SeoMetadata) -> None:
+    """Write ``higher.og_image`` into the merged ``og``/``twitter`` ``image`` key.
+
+    Only when ``higher`` sets ``og_image`` (an explicit empty is written as
+    ``None``, which clears the image). A dict of the same layer that sets its
+    own ``image`` key keeps it: the explicit key wins within the layer.
+    """
+    if higher.og_image is UNSET:
+        return
+    image = higher.og_image if higher.og_image not in (None, "") else None
+    for name in _DICT_FIELDS:
+        own = getattr(higher, name)
+        if isinstance(own, dict) and own.get("image", UNSET) is not UNSET:
+            continue  # the layer's explicit key wins within the layer
+        target = _as_dict(merged[name])
+        target["image"] = image
+        merged[name] = target
+
+
+# ---------------------------------------------------------- finalize steps
+def _finalize_canonical(value: Any, canonicalizer) -> Any:
+    """UNSET -> ``None``; a non-empty canonical goes through ``canonicalizer`` if given."""
+    canonical = _clean(value)
+    if canonical and canonicalizer is not None:
+        canonical = canonicalizer(canonical)
+    return canonical
+
+
+def _fill_og(og: dict, *, image: Any, title: Any, description: Any, canonical: Any) -> None:
+    """Fill blank ``og`` image/title/description/url from page-level values (in place)."""
+    # Only fill a missing key: a key present with None/"" is an explicit
+    # clear (possibly by a higher layer) and must not be resurrected from
+    # a lower layer's ``og_image`` scalar.
+    if image and og.get("image", UNSET) is UNSET:
+        og["image"] = image
+    # Auto-populate the obvious social fields from page-level metadata so a
+    # minimal page still produces decent OG/Twitter output. Explicit og/twitter
+    # values always win (we only fill blanks).
+    if title and not og.get("title"):
+        og["title"] = title
+    if description and not og.get("description"):
+        og["description"] = description
+    if canonical and not og.get("url"):
+        og["url"] = canonical
+
+
+def _fill_twitter(twitter: dict, og: dict, *, image: Any) -> None:
+    """Fill a missing ``twitter`` image and blank title/description from ``og`` (in place)."""
+    if image and twitter.get("image", UNSET) is UNSET:
+        twitter["image"] = image
+    if not twitter.get("title") and og.get("title"):
+        twitter["title"] = og["title"]
+    if not twitter.get("description") and og.get("description"):
+        twitter["description"] = og["description"]
+
+
+def _default_twitter_card(twitter: dict, og: dict) -> None:
+    """Set ``twitter['card']`` if absent: a large-image card only when there is an image."""
+    if "card" not in twitter:
+        twitter["card"] = "summary_large_image" if (twitter.get("image") or og.get("image")) else "summary"
+
+
+def _absolutize_social(og: dict, twitter: dict, canonicalizer) -> None:
+    """Pass the final og:image, og:url and twitter:image through ``canonicalizer`` (in place).
+
+    Crawlers need absolute URLs: these use the same canonicalizer as the
+    canonical (absolute values keep their host; only http -> https may change).
+    Non-string, empty and ``data:`` values are left alone.
+    """
+    if canonicalizer is None:
+        return
+    for data, key in ((og, "image"), (og, "url"), (twitter, "image")):
+        value = data.get(key)
+        if isinstance(value, str) and value and value[:5].lower() != "data:":
+            data[key] = canonicalizer(value)
+
+
 def _merge_dict(lo: Any, hi: Any) -> Any:
+    """Deep-merge ``hi`` over ``lo``. ``hi=None`` clears (returns ``{}``)."""
     if hi is UNSET:
         return lo
+    if hi is None:
+        return {}
     base = dict(lo) if isinstance(lo, dict) else {}
     if isinstance(hi, dict):
         for key, value in hi.items():
@@ -200,8 +315,11 @@ def _merge_dict(lo: Any, hi: Any) -> Any:
 
 
 def _merge_accumulate(lo: Any, hi: Any) -> Any:
+    """Append ``hi`` to ``lo``. ``hi=None`` clears the lower entries (returns ``[]``)."""
     if lo is UNSET and hi is UNSET:
         return UNSET
+    if hi is None:
+        return []
     combined: list[Any] = []
     if isinstance(lo, list):
         combined.extend(lo)
@@ -210,9 +328,15 @@ def _merge_accumulate(lo: Any, hi: Any) -> Any:
     return combined
 
 
-@dataclass(frozen=True)
+@dataclass
 class FinalizedSeoMetadata:
-    """Render-ready metadata: no UNSET, derived fields filled. What templates see."""
+    """Render-ready metadata: no UNSET, derived fields filled. What templates see.
+
+    Unlike :class:`SeoMetadata` this object is mutable, so receivers of
+    ``seo_metadata_resolved`` can adjust it per request (for example
+    ``metadata.title = ...``). That is safe for the resolution cache: the signal
+    fires after the cache step, and cache backends hand back a fresh copy.
+    """
 
     title: Any
     title_suffix: str

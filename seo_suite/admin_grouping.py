@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import functools
 
-SECTION_NAME = "SEO Suite"
+from django.utils.translation import gettext_lazy as _
+
+SECTION_NAME = _("SEO Suite")
 _PRIMARY_LABEL = "seo_suite"
 
 
@@ -72,9 +74,11 @@ def install_app_grouping(site) -> None:
     def get_app_list(request, app_label=None):
         # On a contrib app's own index page, still show the merged section by
         # computing from the full (unfiltered) list rather than the lone app.
+        # Keep the family entry whatever its label: a user with permissions on a
+        # contrib app only has no core entry, and an empty list is a 404.
         if app_label is not None and _is_family(app_label):
             merged = merge_seo_suite_apps(original(request))
-            return [a for a in merged if a["app_label"] == _PRIMARY_LABEL]
+            return [a for a in merged if _is_family(a["app_label"])]
         return merge_seo_suite_apps(original(request, app_label))
 
     site.get_app_list = get_app_list

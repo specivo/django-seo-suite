@@ -92,6 +92,127 @@ class TestListMerge:
         assert SeoMetadata.merge(lo, hi).extra_head == ["<meta a>", "<meta b>"]
 
 
+class TestOgImagePrecedence:
+    """``og_image`` from a higher layer beats any lower image, in og and twitter."""
+
+    def test_higher_og_image_beats_lower_og_dict_image(self):
+        lo = SeoMetadata.partial(og={"image": "/default.png"}, twitter={"image": "/tw-default.png"})
+        hi = SeoMetadata.partial(og_image="/x.png")
+        merged = SeoMetadata.merge(lo, hi)
+        assert merged.og["image"] == "/x.png"
+        assert merged.twitter["image"] == "/x.png"
+        f = merged.finalize()
+        assert f.og["image"] == "/x.png"
+        assert f.twitter["image"] == "/x.png"
+
+    def test_same_layer_explicit_og_key_wins(self):
+        lo = SeoMetadata.partial(og={"image": "/default.png"})
+        hi = SeoMetadata.partial(og_image="/x.png", og={"image": "/y.png"})
+        f = SeoMetadata.merge(lo, hi).finalize()
+        assert f.og["image"] == "/y.png"
+        assert f.twitter["image"] == "/x.png"
+
+    def test_same_layer_explicit_twitter_key_wins(self):
+        hi = SeoMetadata.partial(og_image="/x.png", twitter={"image": "/tw.png"})
+        f = SeoMetadata.merge_all([SeoMetadata.partial(og={"image": "/d.png"}), hi]).finalize()
+        assert f.og["image"] == "/x.png"
+        assert f.twitter["image"] == "/tw.png"
+
+    def test_explicit_none_og_image_clears_image(self):
+        lo = SeoMetadata.partial(og={"image": "/default.png"}, og_image="/obj.png")
+        hi = SeoMetadata.partial(og_image=None)
+        f = SeoMetadata.merge(lo, hi).finalize()
+        assert "image" not in f.og
+        assert "image" not in f.twitter
+        assert f.twitter["card"] == "summary"
+
+    def test_explicit_empty_string_og_image_clears_image(self):
+        lo = SeoMetadata.partial(og={"image": "/default.png"})
+        hi = SeoMetadata.partial(og_image="")
+        f = SeoMetadata.merge(lo, hi).finalize()
+        assert "image" not in f.og
+        assert "image" not in f.twitter
+        assert f.twitter["card"] == "summary"
+
+    def test_higher_og_image_key_clear_not_resurrected_by_lower_scalar(self):
+        lo = SeoMetadata.partial(og_image="/obj.png")
+        hi = SeoMetadata.partial(og={"image": None})
+        f = SeoMetadata.merge(lo, hi).finalize()
+        assert "image" not in f.og
+
+    def test_layer_above_clear_sets_image_again(self):
+        f = SeoMetadata.merge_all(
+            [
+                SeoMetadata.partial(og_image="/a.png"),
+                SeoMetadata.partial(og_image=None),
+                SeoMetadata.partial(og_image="/c.png"),
+            ]
+        ).finalize()
+        assert f.og["image"] == "/c.png"
+        assert f.twitter["image"] == "/c.png"
+        assert f.twitter["card"] == "summary_large_image"
+
+
+class TestExplicitEmptyContainers:
+    """``None`` clears og/twitter/jsonld/extra_head; an empty container changes nothing."""
+
+    def test_og_none_clears_dict(self):
+        lo = SeoMetadata.partial(og={"title": "T", "type": "article"})
+        merged = SeoMetadata.merge(lo, SeoMetadata.partial(og=None))
+        assert merged.og == {}
+
+    def test_twitter_none_clears_dict(self):
+        lo = SeoMetadata.partial(twitter={"site": "@acme", "card": "summary"})
+        merged = SeoMetadata.merge(lo, SeoMetadata.partial(twitter=None))
+        assert merged.twitter == {}
+
+    def test_og_empty_dict_changes_nothing(self):
+        lo = SeoMetadata.partial(og={"title": "T"})
+        assert SeoMetadata.merge(lo, SeoMetadata.partial(og={})).og == {"title": "T"}
+
+    def test_og_key_none_clears_only_that_key(self):
+        lo = SeoMetadata.partial(og={"title": "T", "type": "article"})
+        merged = SeoMetadata.merge(lo, SeoMetadata.partial(og={"title": None}))
+        assert merged.og == {"title": None, "type": "article"}
+        assert merged.finalize().og == {"type": "article"}
+
+    def test_jsonld_none_clears_list(self):
+        lo = SeoMetadata.partial(jsonld=[{"@type": "WebPage"}])
+        assert SeoMetadata.merge(lo, SeoMetadata.partial(jsonld=None)).jsonld == []
+
+    def test_extra_head_none_clears_list(self):
+        lo = SeoMetadata.partial(extra_head=["<meta a>"])
+        assert SeoMetadata.merge(lo, SeoMetadata.partial(extra_head=None)).extra_head == []
+
+    def test_jsonld_empty_list_adds_nothing(self):
+        lo = SeoMetadata.partial(jsonld=[{"@type": "WebPage"}])
+        assert SeoMetadata.merge(lo, SeoMetadata.partial(jsonld=[])).jsonld == [{"@type": "WebPage"}]
+
+    def test_extra_head_empty_list_adds_nothing(self):
+        lo = SeoMetadata.partial(extra_head=["<meta a>"])
+        assert SeoMetadata.merge(lo, SeoMetadata.partial(extra_head=[])).extra_head == ["<meta a>"]
+
+    def test_layer_above_og_clear_can_set_keys_again(self):
+        merged = SeoMetadata.merge_all(
+            [
+                SeoMetadata.partial(og={"title": "T", "type": "article"}),
+                SeoMetadata.partial(og=None),
+                SeoMetadata.partial(og={"type": "website"}),
+            ]
+        )
+        assert merged.og == {"type": "website"}
+
+    def test_layer_above_jsonld_clear_can_add_again(self):
+        merged = SeoMetadata.merge_all(
+            [
+                SeoMetadata.partial(jsonld=[{"@type": "WebPage"}]),
+                SeoMetadata.partial(jsonld=None),
+                SeoMetadata.partial(jsonld=[{"@type": "Article"}]),
+            ]
+        )
+        assert merged.jsonld == [{"@type": "Article"}]
+
+
 class TestMergeAll:
     def test_fold_low_to_high(self):
         layers = [
@@ -147,3 +268,44 @@ class TestFinalize:
     def test_full_title_empty_when_no_title(self):
         f = SeoMetadata.partial(title_suffix=" | Acme").finalize()
         assert f.full_title == ""
+
+
+class TestAbsoluteSocialUrls:
+    """og:image, twitter:image and og:url go through the canonicalizer."""
+
+    @staticmethod
+    def _canon(url):
+        return url if url.startswith("https://") else "https://example.com" + url
+
+    def test_relative_image_made_absolute(self):
+        md = SeoMetadata.partial(og_image="/media/a.png").finalize(canonicalizer=self._canon)
+        assert md.og["image"] == "https://example.com/media/a.png"
+        assert md.twitter["image"] == "https://example.com/media/a.png"
+
+    def test_explicit_og_url_made_absolute(self):
+        md = SeoMetadata.partial(og={"url": "/x/"}).finalize(canonicalizer=self._canon)
+        assert md.og["url"] == "https://example.com/x/"
+
+    def test_dict_image_made_absolute(self):
+        md = SeoMetadata.partial(og={"image": "/o.png"}, twitter={"image": "/t.png"}).finalize(
+            canonicalizer=self._canon
+        )
+        assert md.og["image"] == "https://example.com/o.png"
+        assert md.twitter["image"] == "https://example.com/t.png"
+
+    def test_no_canonicalizer_leaves_image_unchanged(self):
+        md = SeoMetadata.partial(og_image="/media/a.png").finalize()
+        assert md.og["image"] == "/media/a.png"
+
+    def test_data_url_and_cleared_image_untouched(self):
+        calls = []
+
+        def canon(url):
+            calls.append(url)
+            return url
+
+        md = SeoMetadata.partial(og_image="data:image/png;base64,AAAA").finalize(canonicalizer=canon)
+        assert md.og["image"] == "data:image/png;base64,AAAA"
+        cleared = SeoMetadata.merge(SeoMetadata.partial(og_image="/a.png"), SeoMetadata.partial(og_image=None))
+        cleared.finalize(canonicalizer=canon)
+        assert calls == []

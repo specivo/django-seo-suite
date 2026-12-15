@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.utils.translation import gettext
+
 from ..context import attach_seo
 from ..metadata import SeoMetadata
 
@@ -68,6 +70,10 @@ class SeoViewMixin:
         return self.seo_canonical
 
     def _build_seo_schema(self, context) -> list[dict]:
+        from .model_mixin import _skip_schema
+
+        if _skip_schema(context):
+            return []
         profiles = list(self.seo_schema_profiles or [])
         if not profiles:
             return []
@@ -109,7 +115,7 @@ class SeoListViewMixin(SeoViewMixin):
         request = getattr(self, "request", None)
         page = self._current_page(request) if request is not None else None
         if page and page > 1:
-            return f"{title} – Page {page}"
+            return gettext("%(title)s – Page %(page)s") % {"title": title, "page": page}
         return title
 
     @staticmethod

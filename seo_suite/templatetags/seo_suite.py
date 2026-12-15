@@ -7,6 +7,8 @@ All read the finalized metadata from the template context (``seo``) or
 
 from __future__ import annotations
 
+import logging
+
 from django import template
 from django.utils.safestring import mark_safe
 
@@ -17,6 +19,7 @@ from ..schema import render_jsonld_blocks
 from ..signals import seo_head_rendering
 
 register = template.Library()
+logger = logging.getLogger("seo_suite")
 
 
 def _get_seo(context) -> FinalizedSeoMetadata | None:
@@ -32,6 +35,11 @@ def _get_seo(context) -> FinalizedSeoMetadata | None:
 
 
 def _collect_extra_head(context, seo) -> list:
+    """Gather extra head fragments from metadata, renderers and ``seo_head_rendering``.
+
+    A renderer or receiver that raises is logged on the ``seo_suite`` logger and
+    skipped, so it can never break the page.
+    """
     fragments: list = []
     if seo is not None and getattr(seo, "extra_head", None):
         fragments.extend(seo.extra_head)
@@ -39,12 +47,16 @@ def _collect_extra_head(context, seo) -> list:
     for renderer in renderer_registry.get_all():
         try:
             fragment = renderer(request, seo)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - a bad renderer must not break the page
+            logger.exception("SEO head renderer %r failed", renderer)
             continue
         if fragment:
             fragments.append(mark_safe(fragment))
-    responses = seo_head_rendering.send(sender=None, request=request, metadata=seo)
-    for _receiver, result in responses:
+    responses = seo_head_rendering.send_robust(sender=None, request=request, metadata=seo)
+    for receiver, result in responses:
+        if isinstance(result, Exception):
+            logger.error("seo_head_rendering receiver %r failed", receiver, exc_info=result)
+            continue
         if not result:
             continue
         if isinstance(result, (list, tuple)):

@@ -3,15 +3,20 @@
 Save-to-publish: adding a version publishes it immediately and snapshots the
 previously-active version as history. Existing versions are immutable (their
 served content can't be edited in place), so the live robots.txt only ever
-changes by adding a new version. Use the "Activate" action to roll back to an
-older version.
+changes by adding a new version. Use the "Roll back" action to re-publish an
+older version; it needs the change permission.
 """
 
 from __future__ import annotations
 
 from django.contrib import admin, messages
+from django.db import IntegrityError, router, transaction
+from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
 
 from .models import RobotsTxt
+
+RACE_MESSAGE = _("Another version was published at the same time. Reload and try again.")
 
 
 @admin.register(RobotsTxt)
@@ -27,18 +32,18 @@ class RobotsTxtAdmin(admin.ModelAdmin):
 
     def get_fieldsets(self, request, obj=None):
         if obj is None:
-            description = (
+            description = _(
                 "Saving publishes this immediately as the live robots.txt; "
                 "the current version is kept as history."
             )
         else:
-            description = (
+            description = _(
                 "Past versions are read-only. To change robots.txt, add a new "
                 "version. Use the Activate action to roll back."
             )
         return (
             (None, {"fields": ("label", "site_id", "content", "note"), "description": description}),
-            ("Status", {"fields": self._status_fields}),
+            (_("Status"), {"fields": self._status_fields}),
         )
 
     def get_readonly_fields(self, request, obj=None):
@@ -56,31 +61,53 @@ class RobotsTxtAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         username = request.user.get_username()
-        if not change:
-            obj.created_by = username
+        if change:
             super().save_model(request, obj, form, change)
-            obj.activate(username)  # publish now + snapshot the previous active version
+            return
+        obj.created_by = username
+        with transaction.atomic(using=router.db_for_write(RobotsTxt, instance=obj)):
+            super().save_model(request, obj, form, change)
+            # Publish now and keep the previous active version as history.
+            published = self._activate(request, obj, username)
+        if published:
             self.message_user(
                 request,
-                f"Published robots.txt v{obj.version} for {self._scope(obj)}.",
+                gettext("Published robots.txt v%(version)s for %(scope)s.")
+                % {"version": obj.version, "scope": self._scope(obj)},
                 level=messages.SUCCESS,
             )
-        else:
-            super().save_model(request, obj, form, change)
 
-    @admin.action(description="Roll back to the selected version (re-publish it)")
+    @admin.action(description=_("Roll back to the selected version (re-publish it)"), permissions=["change"])
     def activate_selected(self, request, queryset):
         if queryset.count() != 1:
-            self.message_user(request, "Select exactly one version to activate.", level=messages.ERROR)
+            self.message_user(request, gettext("Select exactly one version to activate."), level=messages.ERROR)
             return
         obj = queryset.first()
-        obj.activate(request.user.get_username())
+        if not self._activate(request, obj, request.user.get_username()):
+            return
         self.message_user(
             request,
-            f"Rolled back: robots.txt v{obj.version} is now live for {self._scope(obj)}.",
+            gettext("Rolled back: robots.txt v%(version)s is now live for %(scope)s.")
+            % {"version": obj.version, "scope": self._scope(obj)},
             level=messages.SUCCESS,
         )
 
+    def _activate(self, request, obj, username) -> bool:
+        """Run ``obj.activate()``; on a lost publishing race show an error instead of a 500.
+
+        ``activate()`` runs in its own savepoint, so a lost race rolls back only the
+        activation: a newly added version stays saved, inactive, as history.
+        """
+        try:
+            obj.activate(username)
+        except IntegrityError:
+            obj.refresh_from_db(fields=["is_active", "active_marker", "activated_at", "created_by"])
+            self.message_user(request, RACE_MESSAGE, level=messages.ERROR)
+            return False
+        return True
+
     @staticmethod
     def _scope(obj) -> str:
-        return f"site {obj.site_id}" if obj.site_id is not None else "all sites"
+        if obj.site_id is not None:
+            return gettext("site %(id)s") % {"id": obj.site_id}
+        return gettext("all sites")

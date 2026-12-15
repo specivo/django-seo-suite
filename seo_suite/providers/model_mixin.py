@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.db import models
+from django.utils.translation import gettext_lazy as _
 
 from ..metadata import SeoMetadata
 
@@ -51,6 +52,13 @@ def _resolve_source(obj: Any, source: str) -> Any:
     if isinstance(value, str) and value == "":
         return None
     return value
+
+
+def _skip_schema(context) -> bool:
+    """True when the caller asked not to build JSON-LD (``extra['skip_schema']``)."""
+    if context is None:
+        return False
+    return bool((getattr(context, "extra", None) or {}).get("skip_schema"))
 
 
 class SeoModelMixin:
@@ -98,6 +106,8 @@ class SeoModelMixin:
         return None
 
     def _build_seo_schema(self, context) -> list[dict]:
+        if _skip_schema(context):
+            return []
         profiles = list(self.SEO_SCHEMA_PROFILES or [])
         if not profiles:
             return []
@@ -115,7 +125,7 @@ class SeoColumnsMixin(models.Model):
     seo_robots = models.CharField(max_length=100, blank=True)
     seo_canonical = models.CharField(max_length=500, blank=True)
     seo_og_image = models.CharField(
-        max_length=500, blank=True, help_text="URL or path to the social sharing image."
+        max_length=500, blank=True, help_text=_("URL or path to the social sharing image.")
     )
 
     class Meta:

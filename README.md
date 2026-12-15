@@ -13,8 +13,8 @@ alternates, JSON-LD schema and Open Graph / Twitter cards — across models,
 class-based views (including listing and model-less views), and even third-party
 models you can't edit.
 
-- **No required apps.** The core ships a **single migration** (the versioned
-  `robots.txt` table) and works without `django.contrib.sites` (detected at runtime).
+- **No required apps.** The core ships a **single table** (the versioned
+  `robots.txt` history) and works without `django.contrib.sites` (detected at runtime).
 - **One dependency:** Django (4.2+). Python 3.10+.
 - **Multi-provider resolver.** Metadata is merged from several sources by a clear
   precedence, then rendered by template tags.
@@ -46,7 +46,7 @@ TEMPLATES = [{
 }]
 ```
 
-Then run migrations (the core app ships one migration for the `robots.txt` table):
+Then run migrations (the core app's migrations create the `robots.txt` table):
 
 ```bash
 python manage.py migrate
@@ -132,9 +132,13 @@ class FaqPage(SeoModelMixin, models.Model):
         return [{"question": "…", "answer": "…"}]
 ```
 
-Free profiles: `WebPage`, `WebSite`, `Organization`, `Person`, `BreadcrumbList`,
+Built-in profiles: `WebPage`, `WebSite`, `Organization`, `Person`, `BreadcrumbList`,
 `Article`, `FAQPage`, `Product`. An object can supply or override fields via
-`get_schema_data(key, context)`.
+`get_schema_data(key, context)`. Google stopped showing FAQ rich results on
+7 May 2026; `FAQPage` remains valid Schema.org output.
+
+Meta keywords is a legacy field that Google ignores, and the `noarchive` robots
+directive has no effect in Google. Both are still rendered when you set them.
 
 ## Sitemaps & hreflang
 
@@ -149,8 +153,12 @@ class ArticleSitemap(SeoSitemap):
         return Article.objects.all()
 ```
 
-`SeoSitemap` sets each `<loc>` to the page's resolved canonical, so the sitemap
-URL always matches `rel="canonical"`. For on-page alternates,
+`SeoSitemap` sets each `<loc>` to the item's resolved canonical, so the sitemap
+URL matches `rel="canonical"`, and leaves out items whose `robots` says `noindex`
+(`exclude_noindex = False` keeps them). Two exceptions: a canonical set only on a
+view does not reach the sitemap, and a canonical on another host is replaced by
+the item's own URL. On a multi-site project each site's sitemap uses that site's
+rules. For on-page alternates,
 `seo_suite.hreflang.build_hreflang_alternates(path, request)` produces the same
 `LANGUAGES`-driven set the sitemap uses.
 
@@ -170,7 +178,8 @@ urlpatterns = [
 Then manage versions in the Django admin. Adding a version (the form is pre-filled
 with the current live content) **publishes it on save**; the version it replaces is
 kept as a read-only history row. To roll back, run the **"Roll back"** action on an
-earlier version. Exactly one version is live per site, enforced at the database
+earlier version (it needs the change permission). Exactly one version is live per
+site, and version numbers are unique per site, both enforced at the database
 level. Every version records `created_at`, `activated_at`, and the author, so the
 admin changelist is a timeline you can line up against your analytics. When no
 version is active, the view serves `SEO_SUITE["ROBOTS_TXT_FALLBACK"]`;
@@ -184,36 +193,53 @@ version is active, the view serves `SEO_SUITE["ROBOTS_TXT_FALLBACK"]`;
 | `SITE_ID_RESOLVER` | `None` | custom current-site callable |
 | `DEFAULTS` | `{robots, og.type, ...}` | global metadata seed |
 | `SITE_DEFAULTS` | `{}` | per-site metadata seed |
-| `CANONICAL_DOMAIN` / `FORCE_HTTPS_CANONICAL` | `None` / `True` | canonical absolutization |
+| `CANONICAL_DOMAIN` / `FORCE_HTTPS_CANONICAL` | `None` / `True` | host and scheme of every absolute URL (canonical, social images, JSON-LD, hreflang, `Sitemap:` lines) |
 | `LIST_CANONICAL_INCLUDES_PAGE` | `True` | paginated-list canonical policy |
 | `HREFLANG_X_DEFAULT` | `True` | emit `x-default` |
-| `CACHE_TTL` | `0` | cache resolved payload (0 = off) |
+| `CACHE_TTL` | `0` | cache resolved metadata of `SeoModelMixin` and `OBJECT_MODELS` objects (0 = off) |
+| `CACHE_BACKEND` | `"default"` | Django cache alias |
+| `CACHE_KEY_PREFIX` | `"seosuite:v1"` | prefix of every cache key |
 | `OBJECT_MODELS` | `[]` | allowlist `"app.model"` for `seoobject` |
 | `DEFAULT_SCHEMA_PROFILES` | `[]` | profiles applied site-wide |
+| `JSONLD_SERIALIZER` | `seo_suite.schema.default_serializer` | swap JSON-LD serialization |
+| `ADMIN_GROUP_APPS` | `True` | show core and contrib apps as one admin section |
 | `ROBOTS_TXT_FALLBACK` | `"User-agent: *\nAllow: /"` | served when no robots.txt version is active |
 | `ROBOTS_SITEMAP_URLS` | `[]` | URLs appended to robots.txt as `Sitemap:` lines |
 | `ROBOTS_CACHE_TTL` | `0` | cache served robots.txt (0 = off) |
 
 ## Extending the suite (public contract)
 
-These are versioned, stable APIs an extension package may rely on:
+These are versioned, stable APIs that your own code or an extension package may rely on:
 
 - **Registries** — `provider_registry.register(provider, priority=…)`,
   `renderer_registry.register(name, callable)`.
 - **Swappable classes** — `SEO_SUITE["RESOLVER_CLASS"]`, `["JSONLD_SERIALIZER"]`.
-- **Signals** — `seo_metadata_resolved` (mutation allowed), `seo_cache_invalidate`,
-  `seo_head_rendering`.
+  `Resolver` builds each layer in its own hook (`get_global_layer`,
+  `get_site_layer`, `get_provider_layers`, `get_object_layer`, `get_view_layer`),
+  so a subclass can replace one layer.
+- **Signals** — `seo_metadata_resolved` (receivers may change the metadata, e.g.
+  `metadata.title = …`), `seo_cache_invalidate`, `seo_head_rendering`. A receiver
+  or head renderer that raises is logged and skipped; the page still renders.
 - **Schema profiles** — `schema_registry.register(profile)` with namespaced keys.
-- **Abstract models** — `AbstractSeoPath`, `AbstractSeoObject`, `SeoColumnsMixin`.
+- **Abstract models** — `AbstractSeoPath`, `AbstractSeoObject`, `AbstractSeoColumns`,
+  `SeoColumnsMixin`.
 - **Autodiscovery** — ship a top-level `seo_extensions.py` (imported at startup)
-  or publish an entry point in the `seo_suite.extensions` group.
+  or publish an entry point in the `seo_suite.extensions` group (target: a module
+  or a zero-argument function).
 - **Templates** — override any `templates/seo_suite/*` partial.
 
-Everything imports from one surface:
+Everything imports from one surface, `seo_suite.extension` (see its `__all__`):
 
 ```python
 # my_extension/seo_extensions.py
-from seo_suite.extension import PRECEDENCE_PATH, Provider, SeoMetadata, provider_registry
+from seo_suite.extension import (
+    PRECEDENCE_PATH,
+    Provider,
+    SchemaProfile,
+    SeoMetadata,
+    provider_registry,
+    schema_registry,
+)
 
 class MyProvider(Provider):
     priority = 35
@@ -221,6 +247,16 @@ class MyProvider(Provider):
         return SeoMetadata.partial(meta_description="…")
 
 provider_registry.register(MyProvider())
+```
+
+```python
+# my_extension/models.py (model base classes load lazily, after app setup)
+from django.db import models
+
+from seo_suite.extension import AbstractSeoPath
+
+class CampaignPath(AbstractSeoPath):
+    campaign = models.CharField(max_length=50)
 ```
 
 ## Development
@@ -231,9 +267,41 @@ pytest                                   # contrib apps on, sites off
 SEO_SUITE_TEST_SITES=1 pytest            # sites framework on
 SEO_SUITE_TEST_NO_CONTRIB=1 pytest       # core only
 SEO_SUITE_TEST_PRO=1 pytest              # with a fake extension package
-ruff check seo_suite tests
+ruff check seo_suite tests scripts      # lint, including the complexity limits
 tox                                      # full Python × Django matrix
+sh scripts/check-action-pins.sh          # every GitHub Action pinned by commit SHA
+uvx complexipy seo_suite --failed        # functions above cognitive complexity 15
+uv run --no-project --with "complexipy>=9,<10" python scripts/complexity_diff.py --base main
 ```
+
+### Complexity limits
+
+Lint fails on a function in `seo_suite/` or `scripts/` that goes over any of these
+(tests are exempt):
+
+| Rule | Limit |
+|------|-------|
+| `C901` cyclomatic complexity (mccabe) | 15 |
+| `PLR0911` return statements | 6 |
+| `PLR0912` branches | 12 |
+| `PLR0913` arguments | 5 |
+| `PLR0915` statements | 50 |
+
+Split a function that goes over into named steps rather than adding a `noqa`;
+new code takes no complexity `noqa`.
+
+Cognitive complexity (complexipy, limit 15) is reported, not enforced: CI lists
+the functions above it in the job summary and, on a pull request, what the change
+made worse. `scripts/complexity_diff.py` gives the same change report locally: the
+functions above 15 that are new or more complex, new complexity `noqa` markers, and
+modules over 800 lines that grew. It compares against `--base` (default: the newest
+local `release/*` branch) and always exits 0.
+
+Every remote action in `.github/workflows/` is pinned by full commit SHA with the
+release in a comment, e.g. `uses: actions/checkout@<40-hex SHA> # v7.0.1`; CI rejects
+anything else. To update an action, resolve the release tag to its commit
+(`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`; for an annotated tag, follow it with
+`gh api repos/<owner>/<repo>/git/tags/<sha>`) and change the SHA and the comment together.
 
 ## License
 

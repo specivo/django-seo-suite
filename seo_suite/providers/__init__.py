@@ -27,7 +27,16 @@ PRECEDENCE_VIEW = 50
 
 @dataclass
 class Context:
-    """Everything a provider may need to resolve metadata for one request."""
+    """Everything a provider may need to resolve metadata for one request.
+
+    ``extra`` is a free-form dict for hints between the caller and providers.
+    Keys the package itself reads:
+
+    * ``"skip_schema"``: when true, ``SeoModelMixin`` and ``SeoViewMixin`` build
+      no JSON-LD. ``SeoSitemap`` sets it, because a sitemap needs only the
+      canonical and the robots value, not the schema profiles (which may query
+      related objects).
+    """
 
     request: Any = None
     view: Any = None
@@ -42,14 +51,6 @@ class Context:
             self.path = getattr(self.request, "path", None)
 
 
-@dataclass
-class ProviderResult:
-    """A provider's output: the metadata plus resolution hints."""
-
-    metadata: SeoMetadata | None
-    cacheable: bool = True
-
-
 class Provider(ABC):
     """Base class for registry-registered providers.
 
@@ -58,6 +59,11 @@ class Provider(ABC):
     """
 
     priority: int = PRECEDENCE_GLOBAL
+    #: Set to ``False`` when the provider's output depends on something the
+    #: resolution cache key does not capture (the user, a cookie, the time of
+    #: day, an external API). While any registered provider is not cacheable,
+    #: the resolver skips the resolution cache entirely: nothing is read from
+    #: it and nothing is written to it.
     cacheable: bool = True
 
     @abstractmethod
