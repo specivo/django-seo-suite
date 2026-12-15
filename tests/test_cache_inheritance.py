@@ -36,7 +36,9 @@ CACHE_ON = {"CACHE_TTL": 300, "DEFAULTS": {"robots": "index,follow"}}
 
 
 def _our_receivers(signal, model) -> int:
-    sync_receivers, _ = signal._live_receivers(model)
+    live = signal._live_receivers(model)
+    # Django 5.0+ returns (sync receivers, async receivers); 4.2 returns one list.
+    sync_receivers = live[0] if isinstance(live, tuple) else live
     return sum(1 for receiver in sync_receivers if receiver is cache_module._on_model_change)
 
 
