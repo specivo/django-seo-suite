@@ -6,7 +6,7 @@ import logging
 
 from django.contrib import admin, messages
 from django.core.paginator import Paginator
-from django.db import connections, router
+from django.db import connections
 from django.utils.functional import cached_property
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
@@ -15,12 +15,14 @@ from seo_suite.admin_actions import PurgeActionsMixin
 from seo_suite.indexnow.config import indexnow_config
 
 from .models import PendingUrl
-from .sending import Outcome, send_batch
+from .sending import Outcome, send_batch, with_timeout
 
 logger = logging.getLogger("seo_suite")
 
 #: Seconds one request of the admin action may wait for the endpoint.
 ADMIN_TIMEOUT = 10
+#: Rows one admin click sends (the command sends batches of 10,000).
+ADMIN_ROWS = 500
 #: Rows the changelist counts at most (the queue can be large; COUNT(*) is not free).
 COUNT_CAP = 10_000
 
@@ -55,13 +57,13 @@ class PendingUrlAdmin(PurgeActionsMixin, admin.ModelAdmin):
 
     @admin.action(description=_("Send one batch now (IndexNow)"), permissions=["change"])
     def send_one_batch(self, request, queryset):
-        """Claim and post one batch of due rows (the ticked rows do not matter)."""
+        """Claim and post one small batch of due rows (Django asks for a ticked row; which one does not matter)."""
         if not indexnow_config().enabled:
             self.message_user(
                 request, gettext("IndexNow is not configured: set SEO_SUITE['INDEXNOW']['KEY']."), messages.ERROR
             )
             return
-        if connections[router.db_for_write(PendingUrl)].settings_dict.get("ATOMIC_REQUESTS"):
+        if any(connection.settings_dict.get("ATOMIC_REQUESTS") for connection in connections.all()):
             # ATOMIC_REQUESTS: no outbound call inside a transaction.
             self.message_user(
                 request,
@@ -70,7 +72,7 @@ class PendingUrlAdmin(PurgeActionsMixin, admin.ModelAdmin):
             )
             return
         try:
-            report = send_batch(timeout=min(indexnow_config().timeout, ADMIN_TIMEOUT))
+            report = send_batch(config=with_timeout(indexnow_config(), ADMIN_TIMEOUT), rows=ADMIN_ROWS)
         except Exception:  # noqa: BLE001 - an admin click never ends in a 500
             logger.exception("seo_suite: IndexNow admin send failed")
             self.message_user(request, gettext("Sending failed; see the server log."), messages.ERROR)
@@ -85,7 +87,7 @@ def _message(report) -> tuple[str, int]:
         return gettext("Nothing is due."), messages.INFO
     if report.outcome is Outcome.KEY_REJECTED:
         return gettext("The endpoint says the key is not valid (HTTP 403). Is the key file served?"), messages.ERROR
-    if report.outcome is Outcome.BACKED_OFF:
+    if report.outcome in (Outcome.BACKED_OFF, Outcome.OUT_OF_TIME):
         return gettext(
             "The endpoint asked to wait or did not answer; the URLs will be retried later."
         ), messages.WARNING

@@ -9,8 +9,9 @@
     manage.py seo_indexnow send                         # the queue (seo_suite.contrib.indexnow)
     manage.py seo_indexnow status
 
-``submit`` and ``send`` take ``--max-seconds N`` and ``--dry-run``. ``submit``
-needs no table; ``send`` and ``status`` need ``seo_suite.contrib.indexnow``.
+``submit`` and ``send`` take ``--max-seconds N`` (default: 60 for ``send``, 300
+for ``submit --since``) and ``--dry-run``. ``submit`` needs no table; ``send``
+and ``status`` need ``seo_suite.contrib.indexnow``.
 
 Exit codes: 0 done, nothing to do, or the endpoint asked to wait (the queue
 retries); 1 failed (not configured, key rejected, usage errors, ``submit``
@@ -36,6 +37,8 @@ from ...indexnow.config import indexnow_config
 EXIT_DONE = 0
 EXIT_FAILED = 1
 EXIT_WORK_LEFT = 2
+#: ``submit --since`` stops after this many seconds unless ``--max-seconds`` says otherwise.
+DEFAULT_SUBMIT_SECONDS = 300
 
 _APP = "seo_suite.contrib.indexnow"
 
@@ -60,9 +63,15 @@ def _seconds(value: str) -> float:
     return number
 
 
+#: ``--since-minutes`` at most: ten years.
+MAX_SINCE_MINUTES = 10 * 366 * 24 * 60
+
+
 def _minutes(value: str) -> int:
-    if not value.isdigit() or int(value) < 1:
-        raise argparse.ArgumentTypeError(f"must be a whole number of minutes, 1 or more, not {value!r}")
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= MAX_SINCE_MINUTES:
+        raise argparse.ArgumentTypeError(
+            f"must be a whole number of minutes from 1 to {MAX_SINCE_MINUTES}, not {value!r}"
+        )
     return int(value)
 
 
@@ -172,7 +181,8 @@ class Command(BaseCommand):
             return False
         if wanted:
             sections = {name: sitemap for name, sitemap in sections.items() if name in wanted}
-        deadline = time.monotonic() + options["max_seconds"] if options["max_seconds"] else None
+        max_seconds = options["max_seconds"] or DEFAULT_SUBMIT_SECONDS
+        deadline = time.monotonic() + max_seconds
         for skipped in submit_changed(sections, since, site, submitter, deadline=deadline):
             self._say(f"Skipped section {skipped}.", err=True)
         return True
@@ -215,7 +225,10 @@ class Command(BaseCommand):
             f"{report.urls_rejected} refused, {report.rows_given_up} given up, {report.rows_expired} expired."
         )
         if report.outcome is Outcome.BACKED_OFF:
-            self._say(f"The endpoint asked to wait or did not answer; retry from {report.retry_at:%Y-%m-%d %H:%M} UTC.")
+            when = f" retry from {report.retry_at.isoformat(timespec='minutes')}" if report.retry_at else ""
+            self._say(f"The endpoint asked to wait or did not answer;{when or ' the failed changes were dropped'}.")
+        if report.outcome is Outcome.OUT_OF_TIME:
+            self._say("The batch took too long; the rest is left for the next run.")
         if report.outcome is Outcome.KEY_REJECTED:
             self._say("The endpoint says the key is not valid (HTTP 403): is the key file served?", err=True)
         return report.exit_code

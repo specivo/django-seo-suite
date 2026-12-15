@@ -14,6 +14,7 @@ import hmac
 
 from django.http import Http404, HttpResponse
 from django.views import View
+from django.views.decorators.debug import sensitive_variables
 
 from .config import indexnow_config
 
@@ -56,6 +57,7 @@ class IndexNowKeyView(View):
 
     http_method_names = ["get", "head", "options"]
 
+    @sensitive_variables("key")
     def get(self, request, key: str):
         from ..guard import indexing_blocked
 

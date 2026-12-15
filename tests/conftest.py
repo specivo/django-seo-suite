@@ -100,5 +100,15 @@ def _no_network(request, monkeypatch):
             raise NetworkAccessInTests(f"network access in tests: {address!r}")
         return real_connect_ex(self, address)
 
+    real_getaddrinfo = socket.getaddrinfo
+
+    def getaddrinfo(host, *args, **kwargs):
+        # No DNS lookup either: a missed mock must not even resolve an endpoint's name.
+        name = host.decode() if isinstance(host, bytes) else host
+        if name is not None and not _is_loopback((name, 0)):
+            raise NetworkAccessInTests(f"DNS lookup in tests: {name!r}")
+        return real_getaddrinfo(host, *args, **kwargs)
+
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)

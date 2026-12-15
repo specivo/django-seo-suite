@@ -151,8 +151,10 @@ class TestEnqueue:
         settings.SEO_SUITE = {**settings.SEO_SUITE, "INDEXNOW": {}}
         with CaptureQueriesContext(connection) as without:
             commit(article.save)
-        assert len(with_feature) == len(without) + 1
-        assert "INSERT" in with_feature.captured_queries[-1]["sql"].upper()
+        # The test's own transaction makes the insert take a savepoint; a real on-commit insert runs outside one.
+        queries = [q for q in with_feature.captured_queries if "SAVEPOINT" not in q["sql"].upper()]
+        assert len(queries) == len(without) + 1
+        assert "INSERT" in queries[-1]["sql"].upper()
 
     def test_insert_runs_after_the_save_transaction(self, on, django_capture_on_commit_callbacks):
         with CaptureQueriesContext(connection) as queries:
@@ -164,7 +166,7 @@ class TestEnqueue:
     def test_delete_listed_queues_url(self, on, commit, django_assert_max_num_queries):
         (article,) = _create(commit, "a")
         PendingUrl.objects.all().delete()
-        with django_assert_max_num_queries(8):
+        with django_assert_max_num_queries(10):  # 8, plus the lookup's savepoint and its release
             commit(article.delete)
         row = PendingUrl.objects.get()
         assert row.url == f"https://{HOST}/articles/a/" and row.section == ""
@@ -363,6 +365,9 @@ class TestSend:
             pytest.skip("needs django.contrib.sites for a second own host")
         from django.contrib.sites.models import Site
 
+        # Several own hosts come from the Site domains, used when CANONICAL_DOMAIN is not set.
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "CANONICAL_DOMAIN": None}
+        Site.objects.update_or_create(pk=settings.SITE_ID, defaults={"domain": HOST, "name": HOST})
         Site.objects.create(domain="second.example", name="second")
         _row(url=f"https://{HOST}/a/")
         _row(url="https://second.example/b/")
@@ -561,3 +566,101 @@ class TestAdmin:
             follow=True,
         )
         assert "ATOMIC_REQUESTS" in response.content.decode() and on.requests == []
+
+
+# -- review fixes ----------------------------------------------------------------------------------------
+class TestHardening:
+    def test_broken_section_backs_off_and_the_queue_moves_on(self, on, commit, monkeypatch, caplog):
+        (article,) = _create(commit, "a")
+        _row(url=f"https://{HOST}/fixed/")
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("lookup failed")
+
+        monkeypatch.setattr(sending, "items_by_pk", boom)
+        report = send()
+        assert on.urls == [f"https://{HOST}/fixed/"]
+        row = PendingUrl.objects.get()
+        assert row.section == "articles" and row.attempts == 1 and row.claim_token is None
+        assert row.next_attempt_at > timezone.now() and report.retry_at is not None
+        assert "section 'articles'" in caplog.text
+
+    def test_batch_failure_counts_an_attempt(self, on, commit, monkeypatch):
+        _create(commit, "a")
+        monkeypatch.setattr(sending, "own_hosts", lambda: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            send_batch()
+        row = PendingUrl.objects.get()
+        assert row.claim_token is None and row.attempts == 1
+
+    def test_claim_running_out_stops_before_posting(self, on, commit, monkeypatch):
+        _create(commit, "a")
+        monkeypatch.setattr(sending, "CLAIM_SECONDS", 0)
+        report = send()
+        assert report.outcome is Outcome.OUT_OF_TIME and report.exit_code == 2 and on.requests == []
+        row = PendingUrl.objects.get()
+        assert row.claim_token is None and row.attempts == 0
+
+    def test_refused_inside_a_transaction(self, on):
+        from django.db import transaction
+
+        with transaction.atomic(), pytest.raises(RuntimeError):
+            send_batch()
+
+    def test_row_limit(self, on):
+        for i in range(3):
+            _row(url=f"https://{HOST}/p{i}/")
+        report = send_batch(rows=2)
+        assert report.urls_sent == 2 and PendingUrl.objects.count() == 1
+
+    def test_save_without_lastmod_field_queues_nothing(self, on, commit):
+        (article,) = _create(commit, "a")
+        PendingUrl.objects.all().delete()
+        commit(article.save, update_fields=["title"])
+        assert PendingUrl.objects.count() == 0
+        article.updated_at = timezone.now()
+        commit(article.save, update_fields=["updated_at"])
+        assert PendingUrl.objects.count() == 1
+
+    def test_one_row_per_site(self, on, commit, monkeypatch):
+        (article,) = _create(commit, "a")
+        PendingUrl.objects.all().delete()
+        for site_id in (1, 2, 2):
+            monkeypatch.setattr(enqueue_module, "_site_id", lambda site_id=site_id: site_id)
+            commit(article.save)
+        assert sorted(PendingUrl.objects.values_list("site_id", flat=True)) == [1, 2]
+
+    def test_failing_lookup_query_does_not_break_the_delete(self, on, commit, monkeypatch, caplog):
+        """A real failing query in the lookup (on PostgreSQL it would abort the delete without a savepoint)."""
+        (article,) = _create(commit, "a")
+
+        def failing_query(*args, **kwargs):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM seo_suite_no_such_table")
+
+        monkeypatch.setattr(enqueue_module, "items_by_pk", failing_query)
+        commit(article.delete)
+        assert not Article.objects.filter(pk=article.pk).exists()
+        assert "deleted object" in caplog.text
+
+    def test_delete_lookups_capped_per_transaction(self, on, commit, monkeypatch, caplog):
+        _create(commit, "a", "b", "c")
+        PendingUrl.objects.all().delete()
+        monkeypatch.setattr(enqueue_module, "MAX_DELETES_PER_TRANSACTION", 2)
+        commit(Article.objects.all().delete)
+        assert PendingUrl.objects.count() == 2 and "at most 2 deletes" in caplog.text
+
+    def test_expired_rows_counted_once(self, on):
+        _row(url=f"https://{HOST}/old/", queued_at=timezone.now() - datetime.timedelta(days=8))
+        report = send()
+        assert report.rows_expired == 1 and report.rows_done == 0
+
+    def test_send_command_when_every_failure_was_given_up(self, on):
+        from seo_suite.management.commands.seo_indexnow import Command
+
+        on.answers = [500]
+        _row(url=f"https://{HOST}/a/", attempts=sending.MAX_ATTEMPTS - 1)
+        out = StringIO()
+        command = Command(stdout=out, stderr=out)
+        call_command(command, "send")
+        assert command.exit_code == 0 and "dropped" in out.getvalue() and PendingUrl.objects.count() == 0

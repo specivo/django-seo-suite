@@ -21,7 +21,9 @@ sent until it is fixed. Problem messages never contain the key.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from ..conf import get_settings
@@ -29,13 +31,15 @@ from ..conf import get_settings
 #: Submission endpoints by name. The endpoint is chosen from this table only: no
 #: setting, request or row can make the package post anywhere else. One endpoint is
 #: enough: participating engines share every submission (indexnow.org documentation).
-ENDPOINTS: dict[str, str] = {
-    "indexnow": "https://api.indexnow.org/indexnow",
-    "bing": "https://www.bing.com/indexnow",
-    "yandex": "https://yandex.com/indexnow",
-    "seznam": "https://search.seznam.cz/indexnow",
-    "yep": "https://indexnow.yep.com/indexnow",
-}
+ENDPOINTS: Mapping[str, str] = MappingProxyType(
+    {
+        "indexnow": "https://api.indexnow.org/indexnow",
+        "bing": "https://www.bing.com/indexnow",
+        "yandex": "https://yandex.com/indexnow",
+        "seznam": "https://search.seznam.cz/indexnow",
+        "yep": "https://indexnow.yep.com/indexnow",
+    }
+)
 
 #: The key: 8 to 128 characters of ``a-z``, ``A-Z``, ``0-9`` and ``-`` (indexnow.org FAQ).
 KEY_RE = re.compile(r"^[A-Za-z0-9-]{8,128}$")

@@ -9,6 +9,7 @@ retry later ends the run, so a cron line never hammers an endpoint.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -33,6 +34,8 @@ from .building import (
 from .client import MAX_URLS_PER_REQUEST, SubmitResult, post_urls
 from .config import IndexNowConfig
 
+logger = logging.getLogger("seo_suite")
+
 
 @dataclass
 class SubmitReport:
@@ -51,6 +54,10 @@ class SubmitReport:
     def stopped(self) -> bool:
         """A rejected key or a failure worth retrying ended the run."""
         return self.failure is not None
+
+
+#: URLs remembered to skip duplicates; past this only the unsent ones are kept.
+SEEN_LIMIT = 100_000
 
 
 class Submitter:
@@ -79,6 +86,9 @@ class Submitter:
                 batch, self._buffers[host] = buffer[: self.batch_size], buffer[self.batch_size :]
                 buffer = self._buffers[host]
                 self._post(host, batch)
+            if len(self._seen) > SEEN_LIMIT:
+                # Bounded memory on a long --since walk: a URL seen long ago may be posted twice.
+                self._seen = {url for waiting in self._buffers.values() for url in waiting}
 
     def _allowed(self, url: str, host: str) -> bool:
         return (
@@ -172,4 +182,7 @@ def submit_changed(
                     return skipped
         except ValueError as exc:
             skipped.append(f"{name}: {exc}")
+        except Exception:  # noqa: BLE001 - one broken section must not stop the others
+            logger.exception("seo_suite: IndexNow could not walk sitemap section %r", name)
+            skipped.append(f"{name}: failed (see the log)")
     return skipped

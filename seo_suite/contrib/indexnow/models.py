@@ -15,12 +15,13 @@ class PendingUrl(models.Model):
     """A queued change: ``(section, object)`` rebuilt into URLs at send time, or a fixed ``url``."""
 
     id = models.BigAutoField(primary_key=True)
-    #: sha256 hex of ``section|label|pk`` or of ``url|<url>``: one row per thing, collation-proof.
+    #: sha256 hex of ``section|label|pk|site`` or of ``url|<url>|site``: one row per thing, collation-proof.
     dedupe_key = models.CharField(_("dedupe key"), max_length=64, unique=True)
     section = models.CharField(_("sitemap section"), max_length=64, blank=True, default="")
     object_label = models.CharField(_("model"), max_length=100, blank=True, default="")
     object_pk = models.CharField(_("object key"), max_length=64, blank=True, default="")
-    url = models.CharField(_("URL"), max_length=2048, null=True, blank=True)  # noqa: DJ001 - NULL: no URL (Oracle)
+    #: A text column: 2048 characters exceed a VARCHAR on Oracle. NULL: no URL (a section row).
+    url = models.TextField(_("URL"), null=True, blank=True)  # noqa: DJ001
     site_id = models.PositiveIntegerField(_("site id"), null=True, blank=True)
     queued_at = models.DateTimeField(_("queued at"), default=timezone.now, db_index=True)
     next_attempt_at = models.DateTimeField(_("next attempt at"), default=timezone.now, db_index=True)

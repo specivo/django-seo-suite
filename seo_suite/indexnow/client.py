@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from datetime import timezone
 from urllib.parse import urlsplit
 
+from django.views.decorators.debug import sensitive_variables
+
 from .config import ENDPOINTS, IndexNowConfig, indexnow_config
 
 logger = logging.getLogger("seo_suite")
@@ -106,23 +108,22 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
     if not value:
         return None
     value = value.strip()
-    seconds: float | None
-    if value.isdigit():
-        seconds = float(value)
-    else:
-        try:
+    try:
+        if value.isascii() and value.isdigit():
+            seconds = float(value)
+        else:
             when = email.utils.parsedate_to_datetime(value)
-        except (TypeError, ValueError, IndexError):
-            return None
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=timezone.utc)
-        current = now if now is not None else time.time()
-        seconds = when.timestamp() - current
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            seconds = when.timestamp() - (now if now is not None else time.time())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
     if not math.isfinite(seconds):
         return None
     return min(max(seconds, 0.0), MAX_RETRY_AFTER)
 
 
+@sensitive_variables("payload")
 def _body(config: IndexNowConfig, host: str, urls: list[str], key_location: str | None) -> bytes:
     payload: dict = {"host": host, "key": config.key, "urlList": urls}
     if key_location:
@@ -189,10 +190,11 @@ def _send(opener, request, timeout: float) -> SubmitResult:
             response.read(MAX_RESPONSE_BYTES)
             return SubmitResult(response.status)
     except urllib.error.HTTPError as exc:
+        error = "redirect not followed" if 300 <= exc.code < 400 else ""
         try:
-            retry_after = parse_retry_after(exc.headers.get("Retry-After") if exc.headers else None)
-            error = "redirect not followed" if 300 <= exc.code < 400 else ""
-            return SubmitResult(exc.code, retry_after, error)
+            return SubmitResult(exc.code, parse_retry_after(exc.headers.get("Retry-After")), error)
+        except Exception:  # noqa: BLE001 - an odd header must not hide the status
+            return SubmitResult(exc.code, None, error)
         finally:
             exc.close()
     except Exception as exc:  # noqa: BLE001 - URLError, timeouts, TLS, http.client errors and anything else

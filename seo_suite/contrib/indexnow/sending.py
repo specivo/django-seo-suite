@@ -15,7 +15,15 @@ One batch (:func:`send_batch`):
    a redirect, a timeout or no answer: ``attempts + 1``, retry after
    ``Retry-After`` (at least 10 minutes for 429) or ``2 ** attempts`` minutes (at
    most 24 h); the run stops. After :data:`MAX_ATTEMPTS` failures a row is dropped
-   with a warning.
+   with a warning. Rows of a section whose lookup fails (a database error, a
+   broken ``items()``) back off the same way, so one bad row never blocks the queue.
+4. Before each POST the claim must still hold for the request's timeout and a
+   margin; if not, the rest of the batch is released and the run stops
+   (``OUT_OF_TIME``), so an overlapping run never sends the same rows.
+
+Never inside a transaction: :func:`send_batch` raises ``RuntimeError`` when one
+is open on any database (the claims would be invisible to other runs, and the
+POST would hold the transaction open).
 
 :func:`send` repeats batches until nothing is due, a batch backs off, or
 ``max_seconds`` is used up, after dropping rows older than ``MAX_AGE_DAYS``.
@@ -32,7 +40,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from django.db import router, transaction
+from django.db import connections, router, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -67,6 +75,8 @@ WRITE_CHUNK = 500
 #: Shortest wait after a 429 (Bing: wait at least 10 minutes before resubmitting a URL).
 MIN_WAIT_AFTER_429 = 600
 MAX_WAIT = 24 * 3600
+#: Seconds of claim left (besides the request timeout) a POST needs to start.
+CLAIM_MARGIN = 15
 
 
 class Outcome(enum.Enum):
@@ -75,6 +85,7 @@ class Outcome(enum.Enum):
     BACKED_OFF = "backed_off"
     KEY_REJECTED = "key_rejected"
     NOT_CONFIGURED = "not_configured"
+    OUT_OF_TIME = "out_of_time"
 
 
 @dataclass
@@ -122,12 +133,14 @@ class _Batch:
         #: host -> [(url, row pk)]
         self.by_host: dict[str, list[tuple[str, int]]] = defaultdict(list)
         self.empty: set[int] = set()
+        #: Rows whose section lookup failed: backed off like a failed POST.
+        self.failed: set[int] = set()
         #: Rows queued more than MAX_AGE_DAYS ago: dropped unsent (the purge may not have run).
         cutoff = timezone.now() - timedelta(days=config.max_age_days)
         self.expired = {row.pk for row in rows if row.queued_at < cutoff}
         rows = [row for row in rows if row.pk not in self.expired]
-        self.empty |= self.expired
         urls = self._row_urls(rows)
+        rows = [row for row in rows if row.pk not in self.failed]
         for row in rows:
             kept = [url for url in urls.get(row.pk, []) if self._allowed(url)]
             self.dropped += len(urls.get(row.pk, [])) - len(kept)
@@ -144,8 +157,7 @@ class _Batch:
             and is_submittable(url, host, scope=self.scope, hidden=self.hidden)
         )
 
-    @staticmethod
-    def _row_urls(rows: list[PendingUrl]) -> dict[int, list[str]]:
+    def _row_urls(self, rows: list[PendingUrl]) -> dict[int, list[str]]:
         urls: dict[int, list[str]] = {row.pk: [row.url] for row in rows if row.url}
         groups: dict[tuple[str, object], list[PendingUrl]] = defaultdict(list)
         for row in rows:
@@ -153,16 +165,23 @@ class _Batch:
                 groups[(row.section, row.site_id)].append(row)
         sections = public_sections() if groups else {}
         for (section, site_id), members in groups.items():
-            sitemap, site = sections.get(section), default_site(site_id)
-            if sitemap is None or site is None:
-                continue  # hidden, removed or no host: nothing is sent
-            pks = {row.object_pk: row.pk for row in members}
-            items = items_by_pk(sitemap, list(pks))
-            for item, url in listed_urls(sitemap, items, site):
-                row_pk = pks.get(str(item.pk))
-                if row_pk is not None:
-                    urls.setdefault(row_pk, []).append(url)
+            try:
+                self._section_urls(sections.get(section), default_site(site_id), members, urls)
+            except Exception:  # noqa: BLE001 - one broken section must not block the queue
+                logger.exception("seo_suite: IndexNow could not build the URLs of section %r; retried later", section)
+                self.failed.update(row.pk for row in members)
         return urls
+
+    @staticmethod
+    def _section_urls(sitemap, site, members: list[PendingUrl], urls: dict[int, list[str]]) -> None:
+        if sitemap is None or site is None:
+            return  # hidden, removed or no host: nothing is sent
+        pks = {row.object_pk: row.pk for row in members}
+        items = items_by_pk(sitemap, list(pks))
+        for item, url in listed_urls(sitemap, items, site):
+            row_pk = pks.get(str(item.pk))
+            if row_pk is not None:
+                urls.setdefault(row_pk, []).append(url)
 
     def requests(self):
         """``(host, urls, row pks)`` per POST, 10,000 URLs at most, each URL once."""
@@ -175,8 +194,8 @@ class _Batch:
 
 
 # -- one batch --------------------------------------------------------------------------------------
-def _claim(now) -> tuple[str, list[PendingUrl]]:
-    keys = list(PendingUrl.objects.filter(_due(now)).order_by("pk").values_list("pk", flat=True)[:BATCH_ROWS])
+def _claim(now, limit: int = BATCH_ROWS) -> tuple[str, list[PendingUrl]]:
+    keys = list(PendingUrl.objects.filter(_due(now)).order_by("pk").values_list("pk", flat=True)[:limit])
     if not keys:
         return "", []
     window = PendingUrl.objects.filter(pk__gte=keys[0], pk__lte=keys[-1])
@@ -185,8 +204,8 @@ def _claim(now) -> tuple[str, list[PendingUrl]]:
     return token, list(window.filter(claim_token=token).order_by("pk"))
 
 
-def _peek(now) -> list[PendingUrl]:
-    return list(PendingUrl.objects.filter(_due(now)).order_by("pk")[:BATCH_ROWS])
+def _peek(now, limit: int = BATCH_ROWS) -> list[PendingUrl]:
+    return list(PendingUrl.objects.filter(_due(now)).order_by("pk")[:limit])
 
 
 @dataclass
@@ -198,11 +217,18 @@ class _Results:
     status: int | None = None
 
 
-def _post_all(batch: _Batch, report: SendReport, *, opener) -> _Results:
-    results = _Results(done=set(batch.empty), failed=set(), untouched=set())
+def _post_all(batch: _Batch, report: SendReport, *, opener, claim_ends: float | None = None) -> _Results:
+    """POST every request of ``batch``; ``claim_ends`` (monotonic) stops it before the claim runs out."""
+    results = _Results(done=set(batch.empty), failed=set(batch.failed), untouched=set())
     for host, urls, pks in batch.requests():
-        if report.outcome in (Outcome.BACKED_OFF, Outcome.KEY_REJECTED):
+        if report.outcome in (Outcome.BACKED_OFF, Outcome.KEY_REJECTED, Outcome.OUT_OF_TIME):
             results.untouched |= pks
+            continue
+        if claim_ends is not None and time.monotonic() + batch.config.timeout + CLAIM_MARGIN > claim_ends:
+            report.outcome = Outcome.OUT_OF_TIME
+            report.work_left = True
+            results.untouched |= pks
+            logger.warning("seo_suite: IndexNow batch took too long; the rest is left for the next run")
             continue
         scheme = urls[0].split(":", 1)[0]
         location = key_location_for(scheme, host, batch.config)
@@ -239,12 +265,14 @@ def _wait(attempts: int, results: _Results) -> float:
     return min(max(wait, 60.0), MAX_WAIT)
 
 
-def _apply(token: str, results: _Results, report: SendReport, now) -> None:
+def _apply(token: str, results: _Results, report: SendReport, now, expired=frozenset()) -> None:
     claimed = PendingUrl.objects.filter(claim_token=token)
     failed = results.failed
     release = results.untouched - failed
     done = results.done - failed - release
-    for keys in chunks(sorted(done), WRITE_CHUNK):
+    for keys in chunks(sorted(expired), WRITE_CHUNK):
+        report.rows_expired += claimed.filter(pk__in=keys).delete()[0]
+    for keys in chunks(sorted(done - expired), WRITE_CHUNK):
         report.rows_done += claimed.filter(pk__in=keys).delete()[0]
     for keys in chunks(sorted(release), WRITE_CHUNK):
         claimed.filter(pk__in=keys).update(claim_token=None, claimed_until=None)
@@ -272,27 +300,50 @@ def _back_off(claimed, failed: set, results: _Results, report: SendReport, now) 
         )
 
 
+def in_transaction() -> bool:
+    """Whether a transaction is open on any database (a test case's own transaction does not count)."""
+    for connection in connections.all(initialized_only=True):
+        if any(not getattr(block, "_from_testcase", False) for block in connection.atomic_blocks):
+            return True
+    return False
+
+
+def with_timeout(config: IndexNowConfig, timeout: float | None) -> IndexNowConfig:
+    """``config`` with its request timeout lowered to ``timeout`` (``None``: unchanged)."""
+    return config if timeout is None else dataclasses.replace(config, timeout=min(config.timeout, timeout))
+
+
 def send_batch(
-    *, config: IndexNowConfig | None = None, dry_run: bool = False, opener=None, timeout=None, report=None
+    *,
+    config: IndexNowConfig | None = None,
+    dry_run: bool = False,
+    opener=None,
+    report=None,
+    rows: int = BATCH_ROWS,
 ) -> SendReport:
-    """Claim, build and post one batch of due rows. ``report`` accumulates over several calls."""
+    """Claim, build and post one batch of at most ``rows`` due rows. ``report`` accumulates over calls.
+
+    Raises ``RuntimeError`` inside a transaction (see the module docstring).
+    """
+    if in_transaction():
+        raise RuntimeError("IndexNow: send_batch() must not run inside a transaction")
+    rows_limit = max(1, min(rows, BATCH_ROWS))
     report = report if report is not None else SendReport(dry_run=dry_run)
     config = config if config is not None else indexnow_config()
     if not config.enabled:
         report.outcome = Outcome.NOT_CONFIGURED
         return report
-    if timeout is not None:
-        config = dataclasses.replace(config, timeout=min(config.timeout, timeout))
     now = timezone.now()
     if dry_run:
-        rows = _peek(now)
+        rows = _peek(now, rows_limit)
         batch = _Batch(rows, config)
         report.batches += 1 if rows else 0
         report.urls_sent += sum(len(urls) for _host, urls, _pks in batch.requests())
         report.urls_dropped += batch.dropped
         report.outcome = Outcome.SENT if rows else Outcome.NOTHING
         return report
-    token, rows = _claim(now)
+    claim_ends = time.monotonic() + CLAIM_SECONDS
+    token, rows = _claim(now, rows_limit)
     if not rows:
         report.outcome = Outcome.NOTHING
         return report
@@ -301,14 +352,22 @@ def send_batch(
     try:
         batch = _Batch(rows, config)
         report.urls_dropped += batch.dropped
-        report.rows_expired += len(batch.expired)
-        results = _post_all(batch, report, opener=opener)
+        results = _post_all(batch, report, opener=opener, claim_ends=claim_ends)
     except Exception:
-        # Building failed (a broken section, a database error): free the rows for the next run.
-        PendingUrl.objects.filter(claim_token=token).update(claim_token=None, claimed_until=None)
+        # Not one section but the batch failed (e.g. the database): count an attempt, so a
+        # row that always fails is dropped after MAX_ATTEMPTS instead of blocking the queue.
+        _fail_all(token, report, now)
         raise
-    _apply(token, results, report, now)
+    _apply(token, results, report, now, expired=batch.expired)
     return report
+
+
+def _fail_all(token: str, report: SendReport, now) -> None:
+    claimed = PendingUrl.objects.filter(claim_token=token)
+    try:
+        _back_off(claimed, set(claimed.values_list("pk", flat=True)), _Results(set(), set(), set()), report, now)
+    except Exception:  # noqa: BLE001 - the claims expire on their own
+        logger.exception("seo_suite: IndexNow could not release its claimed rows")
 
 
 # -- the run ---------------------------------------------------------------------------------------
@@ -326,7 +385,7 @@ def drop_expired(config: IndexNowConfig, *, max_seconds: float = 1.0) -> int:
 def send(*, max_seconds: float | None = 60, dry_run: bool = False, opener=None, timeout=None) -> SendReport:
     """Send batches until nothing is due, a batch backs off or fails, or ``max_seconds`` is used up."""
     report = SendReport(dry_run=dry_run)
-    config = indexnow_config()
+    config = with_timeout(indexnow_config(), timeout)
     if not config.enabled:
         report.outcome = Outcome.NOT_CONFIGURED
         return report
@@ -334,7 +393,7 @@ def send(*, max_seconds: float | None = 60, dry_run: bool = False, opener=None, 
     if not dry_run:
         report.rows_expired = drop_expired(config)
     while True:
-        send_batch(config=config, dry_run=dry_run, opener=opener, timeout=timeout, report=report)
+        send_batch(config=config, dry_run=dry_run, opener=opener, report=report)
         if report.outcome is not Outcome.SENT or dry_run:
             break
         if max_seconds is not None and time.monotonic() - started >= max_seconds:

@@ -8,18 +8,24 @@
   save, no write and no network inside the save's transaction. One insert per
   section, duplicates ignored (unique ``dedupe_key``).
 * Any failure is logged on ``seo_suite`` and dropped: a save or delete never fails
-  because of IndexNow.
+  because of IndexNow. The delete lookup runs in a savepoint, so a failed query
+  does not abort the delete's transaction (PostgreSQL).
+* A save with ``update_fields`` that leaves out the section's lastmod field
+  (a view counter, say) queues nothing for that section.
+* At most :data:`MAX_DELETES_PER_TRANSACTION` deletes per transaction are looked
+  up; past that a warning is logged once and the rest are not queued.
 
 Receivers are connected with ``sender=`` only while a key is set,
 ``ENQUEUE_ON_SAVE`` is true and the indexing guard does not cover every host,
 and only for the model of ``items()`` of each public section (and its concrete
-model). Hidden sections are never watched. They follow ``setting_changed``.
+model, its proxies and subclasses). Hidden sections are never watched. They follow ``setting_changed``.
 A ``pre_delete`` receiver makes Django delete those models row by row instead
 of with one statement (as the sitemap cache receivers do when its TTL is set).
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 from functools import partial
@@ -28,7 +34,7 @@ from django.db import IntegrityError, connections, router, transaction
 
 from seo_suite.conf import get_settings
 from seo_suite.guard import guards_every_host
-from seo_suite.indexnow.building import default_site, items_by_pk, listed_urls, public_sections
+from seo_suite.indexnow.building import default_site, items_by_pk, listed_urls, pk_key, public_sections
 from seo_suite.indexnow.config import indexnow_config
 
 logger = logging.getLogger("seo_suite")
@@ -38,6 +44,8 @@ _UID = "seo_suite_indexnow"
 _connected: dict[type, tuple[str, ...]] = {}
 
 INSERT_BATCH = 500
+#: Deletes looked up per transaction (``delete()`` of a large queryset runs one lookup per object).
+MAX_DELETES_PER_TRANSACTION = 1000
 
 
 def dedupe_key(*parts: str) -> str:
@@ -75,7 +83,10 @@ def _insert(rows: list[dict]) -> None:
         alias = router.db_for_write(PendingUrl)
         objects = [PendingUrl(**row) for row in rows]
         if connections[alias].features.supports_ignore_conflicts:
-            PendingUrl.objects.using(alias).bulk_create(objects, ignore_conflicts=True, batch_size=INSERT_BATCH)
+            # A savepoint only when an outer transaction is open, so a failed insert does not abort it.
+            outer = connections[alias].in_atomic_block
+            with transaction.atomic(using=alias) if outer else contextlib.nullcontext():
+                PendingUrl.objects.using(alias).bulk_create(objects, ignore_conflicts=True, batch_size=INSERT_BATCH)
             return
         for obj in objects:  # Oracle: no ignore_conflicts
             try:
@@ -97,17 +108,19 @@ def _on_commit(rows: list[dict], using: str | None) -> None:
 
 
 def _object_rows(instance, sections) -> list[dict]:
-    label, pk, site_id = instance._meta.label_lower, str(instance.pk), _site_id()
+    label, pk, site_id = instance._meta.label_lower, pk_key(type(instance), instance.pk), _site_id()
+    if pk is None or len(pk) > 64:
+        logger.warning("seo_suite: IndexNow cannot queue %s: its primary key does not fit the queue", label)
+        return []
     return [
         {
-            "dedupe_key": dedupe_key(section, label, pk),
+            "dedupe_key": dedupe_key(section, label, pk, str(site_id)),
             "section": section,
             "object_label": label,
             "object_pk": pk,
             "site_id": site_id,
         }
         for section in sections
-        if len(pk) <= 64
     ]
 
 
@@ -128,32 +141,64 @@ def enqueue_url(url: str, *, using: str | None = None) -> None:
     """Queue one absolute URL (checked against the own hosts and the hidden folder when sent)."""
     if not _active() or not isinstance(url, str) or not url or len(url) > 2048:
         return
-    _on_commit([{"dedupe_key": dedupe_key("url", url), "url": url, "site_id": _site_id()}], using)
+    site_id = _site_id()
+    _on_commit([{"dedupe_key": dedupe_key("url", url, str(site_id)), "url": url, "site_id": site_id}], using)
 
 
 # -- receivers -------------------------------------------------------------------------------------
-def _on_save(sender, instance, raw=False, using=None, **kwargs):
+def _touches_lastmod(section: str, update_fields) -> bool:
+    """Whether a save with ``update_fields`` may change what ``section`` lists (unknown lastmod: yes)."""
+    from seo_suite.indexnow.submit import lastmod_field
+
+    sitemap = public_sections().get(section)
+    name = lastmod_field(sitemap) if sitemap is not None else None
+    return name is None or name in update_fields
+
+
+def _on_save(sender, instance, raw=False, using=None, update_fields=None, **kwargs):
     if raw:
         return
     try:
         sections = _connected.get(sender)
-        if sections and _active() and instance.pk is not None:
-            _on_commit(_object_rows(instance, sections), using)
+        if not sections or not _active() or instance.pk is None:
+            return
+        if update_fields:
+            sections = tuple(section for section in sections if _touches_lastmod(section, update_fields))
+        _on_commit(_object_rows(instance, sections), using)
     except Exception:  # noqa: BLE001
         logger.exception("seo_suite: could not queue a saved object for IndexNow")
+
+
+def _over_delete_cap(using: str | None) -> bool:
+    """Count lookups in the current transaction; ``True`` past :data:`MAX_DELETES_PER_TRANSACTION`."""
+    # The count lives on the outermost transaction block (a test case's own block aside).
+    blocks = [b for b in connections[using or "default"].atomic_blocks if not getattr(b, "_from_testcase", False)]
+    if not blocks:
+        return False
+    count = getattr(blocks[0], "_seo_suite_indexnow_deletes", 0) + 1
+    blocks[0]._seo_suite_indexnow_deletes = count
+    if count == MAX_DELETES_PER_TRANSACTION + 1:
+        logger.warning(
+            "seo_suite: IndexNow queues at most %d deletes per transaction; the rest are not submitted",
+            MAX_DELETES_PER_TRANSACTION,
+        )
+    return count > MAX_DELETES_PER_TRANSACTION
 
 
 def _on_delete(sender, instance, using=None, **kwargs):
     try:
         sections = _connected.get(sender)
-        if not sections or not _active() or instance.pk is None:
+        if not sections or not _active() or instance.pk is None or _over_delete_cap(using):
             return
-        _on_commit(_deleted_rows(instance, sections), using)
+        # A savepoint: a failed lookup must not abort the delete's transaction (PostgreSQL).
+        with transaction.atomic(using=using):
+            rows = _deleted_rows(instance, sections, using)
+        _on_commit(rows, using)
     except Exception:  # noqa: BLE001
         logger.exception("seo_suite: could not queue a deleted object for IndexNow")
 
 
-def _deleted_rows(instance, sections) -> list[dict]:
+def _deleted_rows(instance, sections, using: str | None = None) -> list[dict]:
     """The URLs the public sitemap lists for ``instance`` now, before it is deleted."""
     sitemaps = public_sections()
     site_id = _site_id()
@@ -163,10 +208,10 @@ def _deleted_rows(instance, sections) -> list[dict]:
     rows = []
     for section in sections:
         sitemap = sitemaps.get(section)
-        listed = items_by_pk(sitemap, [instance.pk]) if sitemap is not None else []
+        listed = items_by_pk(sitemap, [instance.pk], using=using) if sitemap is not None else []
         for _item, url in listed_urls(sitemap, listed, site) if listed else []:
             if len(url) <= 2048:
-                rows.append({"dedupe_key": dedupe_key("url", url), "url": url, "site_id": site_id})
+                rows.append({"dedupe_key": dedupe_key("url", url, str(site_id)), "url": url, "site_id": site_id})
     return rows
 
 
@@ -183,12 +228,17 @@ def wanted_models() -> dict[type, tuple[str, ...]]:
     """Models whose saves and deletes are queued, with their sections (none while inactive)."""
     if not _active():
         return {}
+    from django.apps import apps
+
     wanted: dict[type, list[str]] = {}
     for name, sitemap in public_sections().items():
         model = _items_model(name, sitemap)
         if model is None:
             continue
-        for each in {model, model._meta.concrete_model}:
+        concrete = model._meta.concrete_model
+        # The model, its concrete model, and the proxies and subclasses whose saves change its rows.
+        family = {model, concrete} | {each for each in apps.get_models() if issubclass(each, concrete)}
+        for each in family:
             wanted.setdefault(each, []).append(name)
     return {model: tuple(dict.fromkeys(names)) for model, names in wanted.items()}
 

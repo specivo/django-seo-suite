@@ -20,7 +20,7 @@ class Migration(migrations.Migration):
                 ('section', models.CharField(blank=True, default='', max_length=64, verbose_name='sitemap section')),
                 ('object_label', models.CharField(blank=True, default='', max_length=100, verbose_name='model')),
                 ('object_pk', models.CharField(blank=True, default='', max_length=64, verbose_name='object key')),
-                ('url', models.CharField(blank=True, max_length=2048, null=True, verbose_name='URL')),
+                ('url', models.TextField(blank=True, null=True, verbose_name='URL')),
                 ('site_id', models.PositiveIntegerField(blank=True, null=True, verbose_name='site id')),
                 ('queued_at', models.DateTimeField(db_index=True, default=django.utils.timezone.now, verbose_name='queued at')),
                 ('next_attempt_at', models.DateTimeField(db_index=True, default=django.utils.timezone.now, verbose_name='next attempt at')),

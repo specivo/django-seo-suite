@@ -556,3 +556,80 @@ def test_live_endpoint():
 
     result = post_urls(urlsplit(url).netloc, [url], config=parse({"KEY": key}))
     assert result.ok, json.dumps({"status": result.status, "error": result.error})
+
+
+# -- review fixes ----------------------------------------------------------------------------------------
+class TestHardening:
+    @pytest.mark.parametrize("value", ["²", "1e400", "Mon, 99 Foo 2026", "-5"])
+    def test_odd_retry_after_is_ignored(self, value):
+        assert parse_retry_after(value) is None
+
+    def test_odd_retry_after_keeps_the_status(self, on):
+        on.answers = [(429, {"Retry-After": "²"})]
+        result = post_urls(HOST, [f"https://{HOST}/a/"])
+        assert result.status == 429 and result.retry and result.retry_after is None
+
+    def test_encoded_or_query_hidden_path_not_submittable(self, settings):
+        settings.SEO_SUITE = {
+            **settings.SEO_SUITE,
+            "SITEMAPS": {"articles": PublishedSitemap, "secret": SecretSitemap},
+            "SITEMAP_HIDDEN": {"secret_path": "k7f3q9x2m4p8r1t6w3z5", "sections": ["secret"]},
+        }
+        assert not is_submittable(f"https://{HOST}/%6B7f3q9x2m4p8r1t6w3z5/page/", HOST)
+        assert not is_submittable(f"https://{HOST}/a/?next=/k7f3q9x2m4p8r1t6w3z5/", HOST)
+        assert is_submittable(f"https://{HOST}/a/?next=/b/", HOST)
+
+    def test_canonical_domain_is_the_only_own_host(self, on):
+        from seo_suite.indexnow.building import own_hosts
+
+        assert own_hosts() == {HOST}
+
+    def test_https_where_django_42_would_say_http(self, on, monkeypatch):
+        """Django 4.2's ``get_protocol()`` defaults to http; IndexNow asks for https unless ``protocol`` is set."""
+        from django.contrib.sitemaps import Sitemap
+
+        monkeypatch.setattr(Sitemap, "get_protocol", lambda self, protocol=None: self.protocol or protocol or "http")
+        site = type("S", (), {"domain": HOST})()
+        assert [url for _item, url in listed_urls(PublishedSitemap(), _articles("a"), site)] == [
+            f"https://{HOST}/articles/a/"
+        ]
+
+    def test_pk_key_normalises(self):
+        from seo_suite.indexnow.building import pk_key
+
+        assert pk_key(Article, "05") == "5" and pk_key(Article, "x") is None
+
+    def test_since_minutes_bounded(self, on):
+        from django.core.management import CommandError
+
+        with pytest.raises(CommandError):
+            _command("submit", "--since-minutes", "10000000000000")
+
+    def test_since_has_a_default_deadline(self, on, monkeypatch):
+        from seo_suite.indexnow import submit
+
+        for i in range(3):
+            Article.objects.create(title=f"a{i}", slug=f"a{i}", updated_at=datetime.datetime.now(datetime.timezone.utc))
+        monkeypatch.setattr(submit, "PK_CHUNK", 1)
+        ticks = iter(range(0, 100_000, 400))
+        monkeypatch.setattr(submit.time, "monotonic", lambda: next(ticks))
+        command, _ = _command("submit", "--since-minutes", "5")
+        assert command.exit_code == 2
+
+    def test_broken_section_skipped(self, on, settings):
+        class Broken(SeoSitemap):
+            lastmod_field = "updated_at"
+
+            def items(self):
+                raise RuntimeError("broken")
+
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "SITEMAPS": {"broken": Broken, "articles": PublishedSitemap}}
+        Article.objects.create(title="a", slug="a", updated_at=datetime.datetime.now(datetime.timezone.utc))
+        command, output = _command("submit", "--since-minutes", "5")
+        assert on.urls == [f"https://{HOST}/articles/a/"] and "Skipped section broken" in output
+
+    def test_dns_lookups_refused_in_tests(self):
+        from tests.conftest import NetworkAccessInTests
+
+        with pytest.raises(NetworkAccessInTests):
+            socket.getaddrinfo("api.indexnow.org", 443)

@@ -17,7 +17,7 @@ import posixpath
 import types
 from collections.abc import Iterable
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from django.contrib.sitemaps import Sitemap
 from django.db.models import QuerySet
@@ -60,18 +60,17 @@ def default_site(site_id: Any = None):
 
 
 def own_hosts() -> set[str]:
-    """Hosts the site may submit for: ``CANONICAL_DOMAIN`` and every ``Site`` domain, lower-cased."""
-    hosts = set()
+    """Hosts the site may submit for, lower-cased: ``CANONICAL_DOMAIN`` when set, else every ``Site`` domain."""
     domain = get_settings()["CANONICAL_DOMAIN"]
     if domain:
-        hosts.add(str(domain).lower())
+        return {str(domain).lower()}
     from django.apps import apps
 
-    if apps.is_installed("django.contrib.sites"):
-        from django.contrib.sites.models import Site
+    if not apps.is_installed("django.contrib.sites"):
+        return set()
+    from django.contrib.sites.models import Site
 
-        hosts.update(domain.lower() for domain in Site.objects.values_list("domain", flat=True)[:1000])
-    return hosts
+    return {domain.lower() for domain in Site.objects.values_list("domain", flat=True)[:1000]}
 
 
 # -- the key file ----------------------------------------------------------------------
@@ -126,7 +125,9 @@ def is_submittable(url: str, host: str, *, scope: str = "/", hidden=None) -> boo
         return False
     if not (parts.path or "/").startswith(scope):
         return False
-    return not mentions_hidden(parts.path or "/", hidden if hidden is not None else _hidden_config())
+    hidden = hidden if hidden is not None else _hidden_config()
+    # The decoded path too (``/%73ecret/``), and the whole URL (a hidden path in the query).
+    return not any(mentions_hidden(text, hidden) for text in (unquote(parts.path or "/"), url))
 
 
 def group_by_host(urls: Iterable[str]) -> dict[str, list[str]]:
@@ -154,17 +155,29 @@ def public_sections() -> dict[str, Sitemap]:
     return get_sitemaps()
 
 
-def items_by_pk(sitemap: Sitemap, pks: list) -> list:
-    """The members of ``sitemap.items()`` whose primary key is in ``pks`` (others are not listed)."""
+def pk_key(model, pk) -> str | None:
+    """``pk`` as the string queue rows store: normalised by the model's pk field; ``None`` if invalid."""
     try:
-        items = sitemap.items()
-    except Exception:  # noqa: BLE001 - a broken section lists nothing
-        logger.exception("seo_suite: IndexNow: items() of sitemap %s failed", type(sitemap).__name__)
-        return []
+        value = model._meta.pk.to_python(pk)
+    except Exception:  # noqa: BLE001 - ValidationError, a composite key, ...
+        return None
+    return None if value is None else str(value)
+
+
+def items_by_pk(sitemap: Sitemap, pks: list, *, using: str | None = None) -> list:
+    """The members of ``sitemap.items()`` whose primary key is in ``pks`` (others are not listed).
+
+    Raises what ``items()`` or the query raises: the caller decides what a broken
+    section means (the queue backs its rows off; a delete queues nothing).
+    """
+    items = sitemap.items()
     if isinstance(items, QuerySet) and not items.query.is_sliced and not items.query.combinator:
+        if using is not None:
+            items = items.using(using)
+        keys = [key for key in (pk_key(items.model, pk) for pk in pks) if key is not None]
         found = []
-        for start in range(0, len(pks), PK_CHUNK):
-            found.extend(items.filter(pk__in=pks[start : start + PK_CHUNK]))
+        for start in range(0, len(keys), PK_CHUNK):
+            found.extend(items.filter(pk__in=keys[start : start + PK_CHUNK]))
         return found
     wanted = {str(pk) for pk in pks}
     return [item for item in items if str(getattr(item, "pk", None)) in wanted]
@@ -190,7 +203,7 @@ def _plain_locations(sitemap: Sitemap, items: list, site) -> list[tuple[Any, str
     domain = sitemap.get_domain(site)
     if indexing_blocked(host=domain):
         return []
-    scheme = sitemap.get_protocol(None)
+    scheme = sitemap.get_protocol("https")  # Django 4.2 would default to http (and warn)
     pairs = []
     for item in items:
         keys = [(item, lang) for lang in sitemap.get_languages_for_item(item)] if sitemap.i18n else [item]
