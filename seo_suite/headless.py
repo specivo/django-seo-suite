@@ -31,7 +31,7 @@ Key             Type                                    From
 ``full_title``  str or None                             ``full_title``
 ``h1``          str or None                             ``h1``
 ``description`` str or None                             ``meta_description``
-``robots``      str or None                             ``robots`` (normalised)
+``robots``      str or None                             ``robots`` (as rendered)
 ``noindex``     bool                                    ``is_noindex(robots)``
 ``canonical``   str or None                             ``canonical_url``
 ``hreflang``    list of ``{"lang": str, "href": str}``  ``hreflang``

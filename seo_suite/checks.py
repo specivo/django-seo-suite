@@ -47,6 +47,7 @@ ID                        Level    Condition
 ``seo_suite.W048``        Warning  a hidden section's file is outside the folder of the hidden index
 ``seo_suite.W049``        Warning  the ``SITEMAP_HIDDEN`` ``secret_path_env`` variable is not set
 ``seo_suite.W023``        Warning  ``NOT_FOUND_LOG`` is on but ``seo_suite.contrib.redirects`` is not installed
+``seo_suite.E048``        Error    ``SITEMAP_PAGE_SIZE`` is not ``None`` or a whole number from 1 to 50,000
 ========================  =======  ===========================================================
 """
 
@@ -688,7 +689,7 @@ def check_verification(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
 # --- purging tables that grow (E010, E011, W010, W011): seo_suite/maintenance_checks.py ---
 from .maintenance_checks import check_purge_settings, check_purge_targets  # noqa: E402
 
-# --- sitemaps (E040, E041, E042, W040): seo_suite/sitemaps/checks.py ---
+# --- sitemaps (E040, E041, E042, E048, W040): seo_suite/sitemaps/checks.py ---
 # isort: split
 from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E402
 
