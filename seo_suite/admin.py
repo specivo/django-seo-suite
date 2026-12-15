@@ -14,13 +14,14 @@ from django.db import IntegrityError, router, transaction
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from .admin_guard import IndexingGuardNoticeMixin
 from .models import RobotsTxt
 
 RACE_MESSAGE = _("Another version was published at the same time. Reload and try again.")
 
 
 @admin.register(RobotsTxt)
-class RobotsTxtAdmin(admin.ModelAdmin):
+class RobotsTxtAdmin(IndexingGuardNoticeMixin, admin.ModelAdmin):
     list_display = ("version", "label", "site_id", "is_active", "created_at", "activated_at", "created_by")
     list_filter = ("is_active", "site_id")
     search_fields = ("label", "note", "content")

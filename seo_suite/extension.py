@@ -65,6 +65,10 @@ from .signals import (  # noqa: E402
     seo_metadata_resolved,
 )
 
+# --- non-production indexing guard ---
+# isort: split
+from .guard import apply_indexing_guard, indexing_blocked  # noqa: E402
+
 if TYPE_CHECKING:  # static view of the lazy names below
     from .admin_actions import PurgeActionsMixin
     from .contrib.base import AbstractSeoColumns
@@ -124,6 +128,9 @@ __all__ = [
     "AbstractSeoObject",
     # discovery
     "autodiscover_extensions",
+    # non-production indexing guard
+    "indexing_blocked",
+    "apply_indexing_guard",
     # purging tables that grow
     "delete_in_batches",
     "PurgeResult",

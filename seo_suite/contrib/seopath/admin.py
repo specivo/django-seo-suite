@@ -1,11 +1,13 @@
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 
+from seo_suite.admin_guard import IndexingGuardNoticeMixin
+
 from .models import SeoPath
 
 
 @admin.register(SeoPath)
-class SeoPathAdmin(admin.ModelAdmin):
+class SeoPathAdmin(IndexingGuardNoticeMixin, admin.ModelAdmin):
     list_display = ("path", "site_id", "language", "title", "robots")
     list_filter = ("site_id", "language", "robots")
     search_fields = ("path", "title", "description")
