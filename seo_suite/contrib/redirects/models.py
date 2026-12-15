@@ -13,7 +13,8 @@ MySQL and MariaDB included, which ignore conditional unique constraints.
 ``update(target=...)`` write ``site_scope`` and ``target_key``; ``update()``
 refuses ``source``, ``match_type`` and ``language``, which the match key derives
 from (use ``save()`` or ``bulk_update()``). A check
-constraint refuses a ``site_scope`` that disagrees with ``site_id``.
+constraint refuses a ``site_scope`` that disagrees with ``site_id``. The scope
+column, its manager and the check come from the shared :mod:`seo_suite.site_scope`.
 """
 
 from __future__ import annotations
@@ -21,8 +22,10 @@ from __future__ import annotations
 import django
 from django.core.validators import MinValueValidator
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
+
+from seo_suite.site_scope import SiteScopeMixin, SiteScopeQuerySet, site_scope, site_scope_check
 
 from . import normalise
 
@@ -42,7 +45,7 @@ KEY_SOURCES = frozenset({"source", "match_type", "language"})
 DERIVED = ("match_key", "site_scope", "target_key")
 
 
-class RedirectQuerySet(models.QuerySet):
+class RedirectQuerySet(SiteScopeQuerySet):
     """Keeps the derived columns (:data:`DERIVED`) in step on bulk writes."""
 
     def update(self, **kwargs):
@@ -56,11 +59,7 @@ class RedirectQuerySet(models.QuerySet):
             if hasattr(kwargs["target"], "resolve_expression"):
                 raise ValueError("update(target=<expression>) is not supported; use save()")
             kwargs["target_key"] = normalise.target_key(kwargs["target"])
-        if "site_id" in kwargs and "site_scope" not in kwargs:
-            if hasattr(kwargs["site_id"], "resolve_expression"):
-                raise ValueError("update(site_id=<expression>) is not supported; use save()")
-            kwargs["site_scope"] = normalise.site_scope(kwargs["site_id"])
-        return super().update(**kwargs)
+        return super().update(**kwargs)  # SiteScopeQuerySet writes site_scope with site_id
 
     update.alters_data = True
 
@@ -91,7 +90,7 @@ def _with_derived(fields) -> list[str]:
     return fields
 
 
-class Redirect(models.Model):
+class Redirect(SiteScopeMixin, models.Model):
     """One rule: a source path (or regex) answered with a redirect, 410 or 451 on a 404."""
 
     EXACT = normalise.EXACT
@@ -123,7 +122,6 @@ class Redirect(models.Model):
         validators=[MinValueValidator(1)],
         help_text=_("Leave blank to apply to all sites."),
     )
-    site_scope = models.PositiveIntegerField(default=0, editable=False)
     language = models.CharField(
         _("language"), max_length=10, blank=True, help_text=_("Leave blank to apply to all languages.")
     )
@@ -147,7 +145,7 @@ class Redirect(models.Model):
     created_at = models.DateTimeField(_("created"), auto_now_add=True)
     updated_at = models.DateTimeField(_("updated"), auto_now=True)
 
-    objects = RedirectQuerySet.as_manager()
+    objects = models.Manager.from_queryset(RedirectQuerySet, "RedirectManager")()
 
     class Meta:
         app_label = "seo_suite_redirects"
@@ -157,13 +155,7 @@ class Redirect(models.Model):
         constraints = [
             # Non-null columns only: enforced on every database (no condition, no NULL).
             models.UniqueConstraint(fields=["match_key", "site_scope"], name="redirect_unique_key_scope"),
-            check_constraint(
-                # site_id__isnull=False keeps the second branch FALSE, not UNKNOWN, for a NULL
-                # site_id: a CHECK passes on UNKNOWN, so (NULL, 5) would otherwise be accepted.
-                Q(site_id__isnull=True, site_scope=0)
-                | Q(site_id__isnull=False, site_id__gte=1, site_scope=F("site_id")),
-                name="redirect_scope_matches_site",
-            ),
+            site_scope_check("redirect_scope_matches_site"),
             check_constraint(Q(match_type__in=[normalise.EXACT, normalise.REGEX]), name="redirect_match_type"),
             check_constraint(Q(status__in=[301, 302, 307, 308, 410, 451]), name="redirect_status"),
         ]
@@ -196,7 +188,7 @@ class Redirect(models.Model):
         if self.match_type == self.EXACT:
             self.source = normalise.normalise_path(self.source)
         self.match_key = normalise.match_key(self.match_type, self.language, self.source)
-        self.site_scope = normalise.site_scope(self.site_id)
+        self.site_scope = site_scope(self.site_id)
         self.target_key = normalise.target_key(self.target)
 
     def clean(self) -> None:
