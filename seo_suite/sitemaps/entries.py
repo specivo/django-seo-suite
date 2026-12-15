@@ -47,6 +47,8 @@ __all__ = [
     "is_signed_url",
     # video entries
     "VIDEO_NAMESPACE",
+    # news entries
+    "NEWS_NAMESPACE",
 ]
 
 #: Namespace of Google's image extension.
@@ -54,6 +56,9 @@ IMAGE_NAMESPACE = ("image", "http://www.google.com/schemas/sitemap-image/1.1")
 
 #: Namespace of Google's video extension (entries: ``seo_suite.sitemaps.videos``).
 VIDEO_NAMESPACE = ("video", "http://www.google.com/schemas/sitemap-video/1.1")
+
+#: Namespace of Google's news extension (entries: ``seo_suite.sitemaps.news``, news sections only).
+NEWS_NAMESPACE = ("news", "http://www.google.com/schemas/sitemap-news/0.9")
 
 #: XML namespace of hreflang alternates.
 XHTML_NAMESPACE = ("xhtml", "http://www.w3.org/1999/xhtml")
@@ -72,6 +77,8 @@ ENTRY_NAMESPACES: list[tuple[str, tuple[str, str]]] = [
     ("images", IMAGE_NAMESPACE),
     # video entries
     ("videos", VIDEO_NAMESPACE),
+    # news entries
+    ("news", NEWS_NAMESPACE),
 ]
 
 
