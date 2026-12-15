@@ -716,7 +716,11 @@ class TestSnapshotInProcess:
             return real(self)
 
         monkeypatch.setattr(BaseDatabaseWrapper, "close_if_unusable_or_obsolete", spy)
-        snapshot("--urls", str(url_file(tmp_path, "/", "/stream/", "/boom/")), "--output", str(tmp_path / "s.jsonl"))
+        for cap in ("5000000", "100"):  # a capped stream is closed before it ends
+            out = tmp_path / f"s{cap}.jsonl"
+            snapshot(
+                "--urls", str(url_file(tmp_path, "/", "/stream/", "/boom/")), "--output", str(out), "--max-bytes", cap
+            )
         assert True not in inside
 
     def test_a_closed_connection_stops_the_run(self, site, tmp_path):
@@ -1190,7 +1194,11 @@ def test_requests_never_load_the_adoption_code(tmp_path):
         [sys.executable, str(script)],
         capture_output=True,
         text=True,
-        env={**os.environ, "DJANGO_SETTINGS_MODULE": "tests.settings_test", "PYTHONPATH": str(root)},
+        env={  # its own in-memory database: a server's test database belongs to this run
+            **{k: v for k, v in os.environ.items() if k != "SEO_SUITE_TEST_DATABASE_URL"},
+            "DJANGO_SETTINGS_MODULE": "tests.settings_test",
+            "PYTHONPATH": str(root),
+        },
         cwd=root,
         check=False,
     )

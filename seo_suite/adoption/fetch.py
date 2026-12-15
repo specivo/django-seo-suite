@@ -40,6 +40,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from email.message import Message
@@ -96,25 +97,21 @@ class _DropCheckRequests(logging.Filter):
         return not meta.get(CHECK_REQUEST_META)
 
 
-def _close_keeping_connections(response) -> None:
-    """``response.close()`` without ``close_old_connections``, as the test client does.
-
-    Closing a response sends ``request_finished``; inside the rollback transaction its
-    ``close_old_connections`` receiver would close the connection (autocommit differs
-    from the settings), and the transaction with it.
-    """
-    from django.core.signals import request_finished
-    from django.db import close_old_connections
-
-    request_finished.disconnect(close_old_connections)
-    try:
-        response.close()
-    finally:
-        request_finished.connect(close_old_connections)
-
-
 class ContainmentLost(Exception):
     """A request closed a database connection, so its later writes escaped the rollback: the run stops."""
+
+
+def _keep_open(connection) -> Callable[[], None]:
+    """Make ``close_old_connections`` (sent by ``request_finished`` when a response closes) skip
+    ``connection`` until the returned undo runs.
+
+    Inside the rollback transaction the connection's autocommit differs from its settings, so
+    the receiver would close it, and the transaction with it, on any file or server database.
+    Disconnecting the receiver is not enough: the test client's streaming wrapper reconnects it
+    while the response closes, just before the signal is sent.
+    """
+    connection.close_if_unusable_or_obsolete = lambda: None
+    return lambda: connection.__dict__.pop("close_if_unusable_or_obsolete", None)
 
 
 @contextlib.contextmanager
@@ -126,6 +123,7 @@ def rolled_back():
         aliases = list(connections)
         for alias in aliases:
             stack.enter_context(transaction.atomic(using=alias))
+            stack.callback(_keep_open(connections[alias]))
         try:
             yield
         finally:
@@ -198,7 +196,7 @@ class InProcessFetcher:
                 return b"".join(chunks)[: limit + 1]
             return bytes(response.content[: limit + 1])
         finally:
-            _close_keeping_connections(response)
+            response.close()
 
     def fetch_many(self, targets: list[str]) -> list[dict]:
         return [self.fetch(target) for target in targets]
