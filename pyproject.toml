@@ -58,7 +58,7 @@ Issues = "https://github.com/specivo/django-seo-suite/issues"
 include = ["seo_suite*"]
 
 [tool.setuptools.package-data]
-seo_suite = ["templates/**/*.html", "templates/**/*.xml", "locale/*/LC_MESSAGES/*"]
+seo_suite = ["templates/**/*.html", "templates/**/*.xml", "locale/*/LC_MESSAGES/*", "data/*.json", "static/**/*.css"]
 
 [tool.ruff]
 line-length = 120

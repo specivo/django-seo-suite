@@ -78,6 +78,10 @@ from .headless import SCHEMA_VERSION, SeoMetadataView, resolve_data, to_data  # 
 # isort: split
 from .decorators import robots_tag, set_robots_header  # noqa: E402
 
+# --- site-verification meta tags ---
+# isort: split
+from .verification import verification_tags  # noqa: E402
+
 # --- sitemaps ---
 # isort: split
 from .sitemaps import SitemapSection, get_sitemap_classes, get_sitemaps, sitemap_sections  # noqa: E402
@@ -152,6 +156,8 @@ __all__ = [
     # X-Robots-Tag header
     "robots_tag",
     "set_robots_header",
+    # site-verification meta tags
+    "verification_tags",
     # sitemaps
     "SitemapSection",
     "get_sitemap_classes",

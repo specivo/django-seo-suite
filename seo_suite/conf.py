@@ -65,6 +65,11 @@ DEFAULTS: dict[str, Any] = {
     # --- X-Robots-Tag header (see seo_suite/middleware.py) ---
     "ROBOTS_HEADER_RULES": [],  # [{"pattern": r"^/downloads/", "robots": "noindex", "content_types": [...]}]
     "ROBOTS_HEADER_FROM_METADATA": False,  # True: HTML pages also send their resolved robots as a header
+    # --- redirects (seo_suite.contrib.redirects) ---
+    "REDIRECTS_REGEX": False,  # try enabled regex rules after exact rules; off: regex rows are ignored
+    "REDIRECTS_TRACK_HITS": False,  # approximate hit counts, at most one write per rule per process a minute
+    # --- site-verification meta tags (see seo_suite/verification.py) ---
+    "VERIFICATION": {},  # {site_id | None: {"google": "token" | [...], ..., "other": [(name, value)]}}
     # --- sitemaps (see seo_suite/sitemaps/) ---
     "SITEMAPS": {},  # {"section": "app.sitemaps.SectionSitemap"}; served by seo_suite.sitemaps.urls
     "SITEMAP_EXCLUDE": [],  # path prefixes ("/search/") and globs ("/tag/*") left out of every SeoSitemap
