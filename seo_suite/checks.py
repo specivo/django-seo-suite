@@ -46,6 +46,7 @@ ID                        Level    Condition
 ``seo_suite.W047``        Warning  ``SITEMAP_HIDDEN["public_index"]`` is ``False`` while some sections are public
 ``seo_suite.W048``        Warning  a hidden section's file is outside the folder of the hidden index
 ``seo_suite.W049``        Warning  the ``SITEMAP_HIDDEN`` ``secret_path_env`` variable is not set
+``seo_suite.W023``        Warning  ``NOT_FOUND_LOG`` is on but ``seo_suite.contrib.redirects`` is not installed
 ``seo_suite.E048``        Error    ``SITEMAP_PAGE_SIZE`` is not ``None`` or a whole number from 1 to 50,000
 ========================  =======  ===========================================================
 """
@@ -727,6 +728,25 @@ ALL_CHECKS = (
     check_hidden_sitemaps,
     check_hidden_robots,
 )
+
+
+# --- 404 log (its other checks live in seo_suite.contrib.redirects.checks) ---
+def check_not_found_log_app(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W023: the 404 log is switched on but the app that holds it is missing, so nothing is logged."""
+    from django.apps import apps
+
+    if _raw("NOT_FOUND_LOG") is not True or apps.is_installed("seo_suite.contrib.redirects"):
+        return []
+    return [
+        checks.Warning(
+            "SEO_SUITE['NOT_FOUND_LOG'] is on, but seo_suite.contrib.redirects is not installed, so no 404 is logged.",
+            hint="Add 'seo_suite.contrib.redirects' to INSTALLED_APPS and its middleware to MIDDLEWARE, then migrate.",
+            id="seo_suite.W023",
+        )
+    ]
+
+
+ALL_CHECKS += (check_not_found_log_app,)
 
 #: Checks that run only under ``manage.py check --deploy``.
 DEPLOY_CHECKS = (check_indexing_guard_deploy,)

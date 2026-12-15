@@ -2,7 +2,7 @@
 
 ::
 
-    manage.py seo_purge <target> (--all | --older-than DAYS)
+    manage.py seo_purge <target> (--all | --older-than DAYS | --over-cap)
     manage.py seo_purge --retention        # every target by its own retention setting (cron)
     manage.py seo_purge --list             # targets, row counts, retention
 
@@ -105,6 +105,11 @@ class Command(BaseCommand):
             help="Delete the rows older than DAYS days (1 or more; use --all for everything).",
         )
         mode.add_argument(
+            "--over-cap",
+            action="store_true",
+            help="Delete the oldest rows above the target's row cap, so it holds at most the cap.",
+        )
+        mode.add_argument(
             "--retention",
             action="store_true",
             help="Purge every target by its own retention setting (the line to put in cron).",
@@ -144,11 +149,14 @@ class Command(BaseCommand):
         elif options["retention"]:
             self._require_no_target(options, "--retention")
             self.purge_by_retention()
-        elif options["purge_all"] or options["older_than"] is not None:
+        elif options["purge_all"] or options["older_than"] is not None or options["over_cap"]:
             target = self._target(options["target"])
             self.purge_one(target)
         else:
-            raise CommandError("Say what to purge: <target> --all, <target> --older-than DAYS, --retention or --list.")
+            raise CommandError(
+                "Say what to purge: <target> --all, <target> --older-than DAYS, <target> --over-cap, "
+                "--retention or --list."
+            )
 
     @staticmethod
     def _require_no_target(options, flag):
@@ -194,11 +202,22 @@ class Command(BaseCommand):
             queryset = target.get_queryset()
             if not self._confirm_all(target):
                 return
+        elif self.options["over_cap"]:
+            queryset = self._over_cap(target)
+            if queryset is None:
+                self._result(f"{target.name}: within its row cap, nothing to purge.")
+                return
         else:
             if not target.age_field:
                 raise CommandError(f"{target.name} has no age field: use --all.")
             queryset = target.older_than(self.options["older_than"])
         self._purge(target, queryset, deadline=self._deadline())
+
+    @staticmethod
+    def _over_cap(target: PurgeTarget):
+        if not target.age_field or not target.row_cap_value():
+            raise CommandError(f"{target.name} has no row cap or no age field: --over-cap cannot trim it.")
+        return target.over_cap()
 
     def purge_by_retention(self):
         deadline = self._deadline()

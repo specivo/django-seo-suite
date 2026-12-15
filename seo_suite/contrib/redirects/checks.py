@@ -11,6 +11,9 @@ ID                        Level    Condition
 ``seo_suite.W022``        Warning  enabled regex rules exist while ``REDIRECTS_REGEX`` is off (database check)
 ``seo_suite.E021``        Error    a model opted in to automatic redirects names no tracked field, an unknown
                                    field, or has no ``get_absolute_url()``: its URL changes are never seen
+``seo_suite.E022``        Error    a 404 log setting is malformed: ``NOT_FOUND_LOG`` or
+                                   ``NOT_FOUND_LOG_PRUNE_IN_REQUEST`` not a boolean, or ``NOT_FOUND_LOG_IGNORE``
+                                   not ``None`` or a list of regexes that compile
 ========================  =======  ===========================================================
 
 W022 reads the database, so it carries Django's ``database`` tag and runs only
@@ -152,7 +155,54 @@ def check_auto_redirect_models(app_configs=None, **kwargs) -> list[checks.CheckM
     return errors
 
 
-ALL_CHECKS = (check_boolean_settings, check_middleware, check_auto_redirect_models)
+# --- 404 log (F03) -------------------------------------------------------------------
+# NOT_FOUND_LOG_RETENTION_DAYS and NOT_FOUND_LOG_MAX_ROWS are checked as the "notfound"
+# purge target's retention and row cap (seo_suite.E011).
+
+
+def _ignore_problems(value) -> list[str]:
+    import re
+
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        return [f"is {type(value).__name__}, not a list of regular expressions"]
+    problems = []
+    for pattern in value:
+        if not isinstance(pattern, str):
+            problems.append(f"has {pattern!r}, which is not a string")
+            continue
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            problems.append(f"has {pattern!r}, which does not compile ({exc})")
+    return problems
+
+
+def check_not_found_log_settings(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E022: a malformed 404 log setting would turn the log off, or log what should be skipped, silently."""
+    errors = [
+        checks.Error(
+            f"SEO_SUITE[{key!r}] = {_raw(key)!r} is not a boolean.",
+            hint="Set it to True or False.",
+            id="seo_suite.E022",
+        )
+        for key in ("NOT_FOUND_LOG", "NOT_FOUND_LOG_PRUNE_IN_REQUEST")
+        if not isinstance(_raw(key), bool)
+    ]
+    errors += [
+        checks.Error(
+            f"SEO_SUITE['NOT_FOUND_LOG_IGNORE'] {problem}.",
+            hint="Use a list of regular expressions, e.g. DEFAULT_NOT_FOUND_IGNORE + [r'^/reset/'] "
+            "(from seo_suite.conf), or None for the defaults.",
+            id="seo_suite.E022",
+        )
+        for problem in _ignore_problems(_raw("NOT_FOUND_LOG_IGNORE"))
+    ]
+    return errors
+
+
+ALL_CHECKS = (check_boolean_settings, check_middleware, check_auto_redirect_models, check_not_found_log_settings)
 DATABASE_CHECKS = (check_regex_rows,)
 
 

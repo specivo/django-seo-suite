@@ -195,3 +195,37 @@ class Redirect(SiteScopeMixin, models.Model):
         from .validation import validate_rule
 
         validate_rule(self, raise_errors=True)
+
+
+class NotFoundPath(models.Model):
+    """One row per site and normalised path that ended in a 404 no rule handled (the 404 log).
+
+    Aggregated, not one row per request: a repeat raises ``hits`` and moves
+    ``last_seen``. Only the path, the site id, the counts and the times are
+    stored: never an IP address, a user agent, a referrer or a query string.
+    ``path_key`` is a SHA-256 of the site and the path computed in Python
+    (byte-exact under any collation); it is the only unique column. No foreign
+    keys point at this table and no signal listens to it, so ``seo_purge``
+    deletes it in plain batches.
+    """
+
+    path_key = models.CharField(max_length=64, unique=True, editable=False)
+    path = models.CharField(_("path"), max_length=500, editable=False)
+    site_id = models.PositiveIntegerField(_("site id"), null=True, blank=True, editable=False)
+    hits = models.PositiveBigIntegerField(_("hits"), default=1, editable=False)
+    first_seen = models.DateTimeField(_("first seen"), editable=False)
+    last_seen = models.DateTimeField(_("last seen"), editable=False)
+    ignored = models.BooleanField(
+        _("ignored"), default=False, help_text=_("Hidden from the default list; hits are still counted.")
+    )
+
+    class Meta:
+        app_label = "seo_suite_redirects"
+        verbose_name = _("404 path")
+        verbose_name_plural = _("404 log")
+        # (last_seen, id): retention, pruning, the over-cap trim and the admin's
+        # "-last_seen, -pk" order all walk it in index order, PostgreSQL included.
+        indexes = [models.Index(fields=["last_seen", "id"], name="notfound_last_seen_id")]
+
+    def __str__(self) -> str:
+        return self.path
