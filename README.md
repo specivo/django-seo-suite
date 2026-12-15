@@ -1,5 +1,6 @@
 # django-seo-suite
 
+[![CI](https://github.com/specivo/django-seo-suite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/specivo/django-seo-suite/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/django-seo-suite)](https://pypi.org/project/django-seo-suite/)
 [![Python](https://img.shields.io/pypi/pyversions/django-seo-suite)](https://pypi.org/project/django-seo-suite/)
 [![Django](https://img.shields.io/pypi/frameworkversions/django/django-seo-suite)](https://pypi.org/project/django-seo-suite/)
@@ -20,6 +21,12 @@ models you can't edit.
   precedence, then rendered by template tags.
 - **Built for extension.** A separate package can add capability through stable,
   documented hooks — no forking, no monkeypatching.
+- **Checks its own configuration.** `manage.py check` reports settings that would
+  otherwise fail silently.
+
+Full documentation: <https://specivo.io/docs/django-seo-suite/>. The project is in
+alpha: minor releases may change behaviour, and every such change is listed with
+upgrade steps in [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -51,6 +58,10 @@ Then run migrations (the core app's migrations create the `robots.txt` table):
 ```bash
 python manage.py migrate
 ```
+
+When upgrading, read the release's "Upgrading from" notes in
+[CHANGELOG.md](CHANGELOG.md) first: a release may add migrations that stop with a
+list of rows to fix before they change anything.
 
 ## Quickstart
 
@@ -206,6 +217,29 @@ version is active, the view serves `SEO_SUITE["ROBOTS_TXT_FALLBACK"]`;
 | `ROBOTS_TXT_FALLBACK` | `"User-agent: *\nAllow: /"` | served when no robots.txt version is active |
 | `ROBOTS_SITEMAP_URLS` | `[]` | URLs appended to robots.txt as `Sitemap:` lines |
 | `ROBOTS_CACHE_TTL` | `0` | cache served robots.txt (0 = off) |
+
+## System checks
+
+`python manage.py check` (and every `runserver` or `migrate`) validates the
+`SEO_SUITE` settings, so a typo fails loudly instead of being ignored:
+
+| ID | Reports |
+|----|---------|
+| `seo_suite.E001` | `RESOLVER_CLASS` is not a usable resolver class |
+| `seo_suite.E002` | a callable setting (e.g. `SITE_ID_RESOLVER`) cannot be imported |
+| `seo_suite.E003` | `CACHE_BACKEND` is not an alias in `CACHES` |
+| `seo_suite.E004` | `OBJECT_MODELS` names a model that is not installed |
+| `seo_suite.E005` | `seoobject` is installed without `django.contrib.contenttypes` |
+| `seo_suite.E006` | `DEFAULTS` or `SITE_DEFAULTS` has a key that is not a metadata field |
+| `seo_suite.W001` | no template engine has the `seo_suite.context.seo` context processor |
+| `seo_suite.W002` | `OBJECT_MODELS` is set but `seoobject` is not installed |
+| `seo_suite.W003` | an `OBJECT_MODELS` entry has no integer primary key |
+| `seo_suite.W004` | `SEO_SUITE` has a key the package does not know (a likely typo) |
+| `seo_suite.W005` | `DEFAULT_SCHEMA_PROFILES` names a profile that is not registered |
+| `seo_suite.W006` | caching is on but the cache backend is `DummyCache` |
+
+Silence one with Django's `SILENCED_SYSTEM_CHECKS`. The installation guide of the
+documentation explains each check and how to fix it.
 
 ## Extending the suite (public contract)
 
