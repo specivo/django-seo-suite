@@ -4,7 +4,7 @@ import pytest
 from django.test import Client, override_settings
 
 from seo_suite.models import RobotsTxt
-from tests.db_features import SUPPORTS_CONDITIONAL_UNIQUE, needs_conditional_unique
+from tests.db_features import migrate, migrate_to_latest
 
 pytestmark = pytest.mark.django_db
 
@@ -497,7 +497,6 @@ class TestUniqueVersions:
         with pytest.raises(IntegrityError), transaction.atomic():
             RobotsTxt(content="b", site_id=3, version=1).save(_keep_version=True)
 
-    @needs_conditional_unique
     def test_duplicate_all_sites_version_is_refused(self):
         from django.db import IntegrityError, transaction
 
@@ -528,7 +527,7 @@ class TestVersionRetry:
         monkeypatch.setattr(RobotsTxt, "_next_version", classmethod(fake))
         return calls
 
-    @pytest.mark.parametrize("site_id", [pytest.param(None, marks=needs_conditional_unique), 7])
+    @pytest.mark.parametrize("site_id", [None, 7])
     def test_collision_retries_with_the_next_number(self, monkeypatch, site_id):
         RobotsTxt.objects.create(content="first", site_id=site_id)
         calls = self._stale_next_version(monkeypatch, stale=1, times=1)
@@ -539,9 +538,7 @@ class TestVersionRetry:
         assert len(calls) == 2
         assert sorted(RobotsTxt.objects.filter(site_id=site_id).values_list("version", flat=True)) == [1, 2]
 
-    # All-sites rows (site_id None) rely on a conditional unique constraint,
-    # which MySQL and MariaDB do not enforce; a site's scope holds everywhere.
-    @pytest.mark.parametrize("site_id", [pytest.param(None, marks=needs_conditional_unique), 7])
+    @pytest.mark.parametrize("site_id", [None, 7])
     def test_retry_does_not_reuse_a_number_it_saw_taken(self, monkeypatch, site_id):
         RobotsTxt.objects.create(content="1", site_id=site_id)
         RobotsTxt.objects.create(content="2", site_id=site_id)
@@ -549,7 +546,7 @@ class TestVersionRetry:
         self._stale_next_version(monkeypatch, stale=1, times=99)
         assert RobotsTxt.objects.create(content="3", site_id=site_id).version == 3
 
-    @pytest.mark.parametrize("site_id", [pytest.param(None, marks=needs_conditional_unique), 7])
+    @pytest.mark.parametrize("site_id", [None, 7])
     def test_gives_up_after_the_attempt_limit(self, monkeypatch, site_id):
         from django.db import IntegrityError
 
@@ -591,14 +588,6 @@ class TestVersionMigrationCheck:
         module = importlib.import_module("seo_suite.migrations.0002_unique_robots_versions")
         return module.check_duplicate_versions
 
-    @staticmethod
-    def _migrate(target):
-        from django.db import connection
-        from django.db.migrations.executor import MigrationExecutor
-
-        executor = MigrationExecutor(connection)
-        executor.migrate([target])
-
     def test_clean_data_passes(self):
         from types import SimpleNamespace
 
@@ -612,36 +601,35 @@ class TestVersionMigrationCheck:
 
     @pytest.mark.django_db(transaction=True)
     def test_duplicates_stop_the_migration_with_a_list(self):
-        self._migrate(("seo_suite", "0001_initial"))
+        state = migrate(("seo_suite", "0001_initial"))
         try:
-            dup_a = RobotsTxt(content="a", version=1)
-            dup_a.save(_keep_version=True)
-            dup_b = RobotsTxt(content="b", version=1)
-            dup_b.save(_keep_version=True)
-            RobotsTxt(content="s", site_id=4, version=2).save(_keep_version=True)
-            RobotsTxt(content="s", site_id=4, version=2).save(_keep_version=True)
-            RobotsTxt(content="single", site_id=4, version=3).save(_keep_version=True)
+            Old = state.get_model("seo_suite", "RobotsTxt")
+            dup_a = Old.objects.create(content="a", version=1)
+            dup_b = Old.objects.create(content="b", version=1)
+            Old.objects.create(content="s", site_id=4, version=2)
+            Old.objects.create(content="s", site_id=4, version=2)
+            Old.objects.create(content="single", site_id=4, version=3)
 
             with pytest.raises(RuntimeError) as excinfo:
-                self._migrate(VERSION_MIGRATION)
+                migrate(VERSION_MIGRATION)
 
             message = str(excinfo.value)
             assert f"all sites version=1: rows with id {dup_a.pk}, {dup_b.pk}" in message
             assert "site_id=4 version=2" in message
             assert "version=3" not in message
             assert "run migrate again" in message
-            assert RobotsTxt.objects.count() == 5  # nothing deleted or renumbered
+            assert Old.objects.count() == 5  # nothing deleted or renumbered
         finally:
-            RobotsTxt.objects.all().delete()
-            self._migrate(VERSION_MIGRATION)
+            Old.objects.all().delete()
+            migrate_to_latest()
 
-        # The constraints are back once the data is clean.
+        # The constraints are there once the data is clean.
         from django.db import IntegrityError
 
         RobotsTxt.objects.create(content="s", site_id=4)
         with pytest.raises(IntegrityError):
             RobotsTxt(content="t", site_id=4, version=1).save(_keep_version=True)
-        if SUPPORTS_CONDITIONAL_UNIQUE:
-            RobotsTxt.objects.create(content="a")
-            with pytest.raises(IntegrityError):
-                RobotsTxt(content="b", version=1).save(_keep_version=True)
+        RobotsTxt.objects.create(content="a")
+        with pytest.raises(IntegrityError):
+            RobotsTxt(content="b", version=1).save(_keep_version=True)
+
