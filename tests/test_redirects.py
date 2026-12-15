@@ -1074,3 +1074,13 @@ class TestCodeReviewFixes:
         superuser_client.post(ADMIN, {"action": "enable_rules", "_selected_action": [r.pk]})
         r.refresh_from_db()
         assert r.updated_at > before
+
+
+def test_response_can_opt_out_of_redirects(rf):
+    from seo_suite.contrib.redirects.middleware import NO_REDIRECT_ATTRIBUTE, RedirectMiddleware
+
+    rule("/old", target="/new/")
+    response = HttpResponseNotFound()
+    setattr(response, NO_REDIRECT_ATTRIBUTE, True)
+    request = rf.get("/old")
+    assert RedirectMiddleware(lambda r: response)(request) is response

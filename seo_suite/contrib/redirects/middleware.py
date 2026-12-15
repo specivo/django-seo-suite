@@ -95,11 +95,16 @@ def _copy_vary(original: HttpResponse, response: HttpResponse) -> None:
         patch_vary_headers(response, ("Accept-Language", "Cookie"))
 
 
+#: A response with this attribute set to ``True`` is never replaced by a redirect
+#: (API endpoints whose 404 speaks about another path, such as the headless view).
+NO_REDIRECT_ATTRIBUTE = "seo_suite_no_redirect"
+
+
 class RedirectMiddleware(MiddlewareMixin):
     """Answer 404 responses with the matching rule of ``seo_suite.contrib.redirects``."""
 
     def process_response(self, request, response):
-        if response.status_code != 404:
+        if response.status_code != 404 or getattr(response, NO_REDIRECT_ATTRIBUTE, False):
             return response
         try:
             redirect = self._redirect(request)
