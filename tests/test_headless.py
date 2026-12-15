@@ -9,6 +9,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID
 
+import django
 import pytest
 from django.apps import apps
 from django.core.checks import Error
@@ -712,9 +713,117 @@ class TestViewPartial:
         provider_registry.register(_LanguageProvider(), name="tests.language")
         request = rf.get("/api/seo/", {"path": "/app/plain/"}, SCRIPT_NAME="/app")
         request.path = "/app/api/seo/"
-        response = headless.SeoMetadataView.as_view()(request)
+        response = headless.SeoMetadataView.as_view(partial=True)(request)
         assert response.status_code == 200
         assert json.loads(response.content)["h1"] == "path=/app/plain/"
+
+    def test_partial_answers_are_off_by_default(self):
+        assert headless.SeoMetadataView.partial is False
+
+    @pytest.mark.parametrize("target", ["/private-plain/", "/private-fbv/"])
+    def test_partial_needs_the_view_opt_in(self, client, target):
+        assert _get(client, target).status_code == 404
+        assert client.get("/api/seo-strict/", {"path": target}).status_code == 404
+
+    @needs_seopath
+    def test_a_path_rule_does_not_make_a_view_public(self, client):
+        from seo_suite.contrib.seopath.models import SeoPath
+
+        SeoPath.objects.create(path="/private-plain/", title="Members area")
+        response = _get(client, "/private-plain/")
+        assert response.status_code == 404
+        assert "Members area" not in response.content.decode()
+
+
+_LOGIN_REQUIRED = "django.contrib.auth.middleware.LoginRequiredMiddleware"
+
+
+def _with_login_required_middleware():
+    from django.conf import settings
+
+    return override_settings(MIDDLEWARE=[*settings.MIDDLEWARE, _LOGIN_REQUIRED])
+
+
+needs_login_required_middleware = pytest.mark.skipif(
+    not apps.is_installed("django.contrib.auth") or django.VERSION < (5, 1),
+    reason="LoginRequiredMiddleware needs Django 5.1+ and django.contrib.auth",
+)
+
+
+@pytest.mark.usefixtures("urls")
+@needs_login_required_middleware
+class TestLoginRequiredMiddleware:
+    """With LoginRequiredMiddleware every view is private unless marked login_not_required."""
+
+    def _get(self, client, target):
+        return client.get("/api/seo-open/", {"path": target})
+
+    def test_hook_view_is_404(self, client, seen):
+        Page.objects.create(title="Public page", slug="pub")
+        with _with_login_required_middleware():
+            assert self._get(client, "/pages/pub/").status_code == 404
+        assert seen == {}
+
+    def test_opt_in_does_not_override_the_middleware(self, client):
+        Page.objects.create(title="Members page", slug="m")
+        with _with_login_required_middleware():
+            assert self._get(client, "/members-public/m/").status_code == 404
+            assert self._get(client, "/plain/").status_code == 404
+            assert self._get(client, "/fbv/").status_code == 404
+
+    def test_login_not_required_views_answer(self, client):
+        Page.objects.create(title="Public page", slug="pub")
+        with _with_login_required_middleware():
+            response = self._get(client, "/open/pub/")
+            assert response.status_code == 200
+            assert response.json()["partial"] is False
+            assert self._get(client, "/open-fbv/").json()["partial"] is True
+
+    def test_without_the_middleware_the_same_views_answer(self, client):
+        Page.objects.create(title="Public page", slug="pub")
+        assert self._get(client, "/pages/pub/").status_code == 200
+
+
+@pytest.mark.usefixtures("urls")
+class TestVary:
+    """Absolute URLs come from the host headers, so a shared cache must key on them."""
+
+    def test_vary_on_host_only_by_default(self, client):
+        Page.objects.create(title="Public page", slug="pub")
+        response = _get(client, "/pages/pub/", HTTP_X_FORWARDED_HOST="evil.example")
+        assert response["Vary"] == "Host"
+        assert "evil.example" not in response.content.decode()
+
+    @override_settings(
+        USE_X_FORWARDED_HOST=True,
+        USE_X_FORWARDED_PORT=True,
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+    )
+    def test_vary_on_each_forwarded_header_django_reads(self, client):
+        Page.objects.create(title="Public page", slug="pub")
+        response = _get(client, "/pages/pub/")
+        assert [part.strip() for part in response["Vary"].split(",")] == [
+            "Host",
+            "X-Forwarded-Host",
+            "X-Forwarded-Port",
+            "X-Forwarded-Proto",
+        ]
+
+    @override_settings(
+        ALLOWED_HOSTS=["a.example.com", "b.example.com"],
+        SEO_SUITE={**TEST_SETTINGS, "FORCE_HTTPS_CANONICAL": False},
+    )
+    def test_two_hosts_get_their_own_urls(self, client):
+        Page.objects.create(title="Public page", slug="pub")
+        first = _get(client, "/pages/pub/", HTTP_HOST="a.example.com").json()
+        second = _get(client, "/pages/pub/", HTTP_HOST="b.example.com").json()
+        assert first["canonical"] == "http://a.example.com/pages/pub/"
+        assert second["canonical"] == "http://b.example.com/pages/pub/"
+
+    def test_errors_are_not_cacheable_as_public(self, client):
+        response = _get(client, "/nowhere/")
+        assert response.status_code == 404
+        assert "public" not in response.get("Cache-Control", "")
 
 
 @pytest.mark.usefixtures("urls")

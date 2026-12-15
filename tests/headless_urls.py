@@ -95,20 +95,61 @@ class AsyncHookDetail(PageDetail):
 class PlainView(_NoDispatch, SeoViewMixin, TemplateView):
     template_name = "unused.html"
     seo_title = "Not used without a hook"
+    seo_headless_public = True
+
+
+class PrivatePlainView(_NoDispatch, SeoViewMixin, TemplateView):
+    """No hook and no opt-in: never answered, not even partially."""
+
+    template_name = "unused.html"
 
 
 def fbv(request):
     return HttpResponse("ok")
 
 
+fbv.seo_headless_public = True
+
+
+def private_fbv(request):
+    return HttpResponse("ok")
+
+
+def _login_not_required(view):
+    """Django's ``login_not_required`` (5.1+), or the attribute it sets."""
+    try:
+        from django.contrib.auth.decorators import login_not_required
+    except ImportError:
+        view.login_required = False
+        return view
+    return login_not_required(view)
+
+
+class OpenDetail(PageDetail):
+    pass
+
+
+@_login_not_required
+def open_fbv(request):
+    return HttpResponse("ok")
+
+
+open_fbv.seo_headless_public = True
+
+
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("api/seo/", SeoMetadataView.as_view(), name="seo_data"),
-    path("api/seo-cached/", SeoMetadataView.as_view(max_age=60)),
+    # The test API answers partially; api/seo-strict/ keeps the default (no partial answers).
+    path("api/seo/", SeoMetadataView.as_view(partial=True), name="seo_data"),
+    path("api/seo-cached/", SeoMetadataView.as_view(max_age=60, partial=True)),
     path("pages/<slug:slug>/", PageDetail.as_view()),
     path("posts/<slug:slug>/", PostDetail.as_view()),
     path("plain/", PlainView.as_view()),
     path("fbv/", fbv),
+    path("private-plain/", PrivatePlainView.as_view()),
+    path("private-fbv/", private_fbv),
+    path("open/<slug:slug>/", _login_not_required(OpenDetail.as_view())),
+    path("open-fbv/", open_fbv),
     path("broken/<slug:slug>/", BrokenDetail.as_view()),
     path("members/<slug:slug>/", MembersDetail.as_view()),
     path("members-public/<slug:slug>/", OptInMembersDetail.as_view()),
@@ -117,7 +158,8 @@ urlpatterns = [
     path("never-cache/<slug:slug>/", NeverCacheDetail.as_view()),
     path("never-cache-optin/<slug:slug>/", NeverCacheOptIn.as_view()),
     path("async-hook/<slug:slug>/", AsyncHookDetail.as_view()),
-    path("api/seo-strict/", SeoMetadataView.as_view(partial=False)),
+    path("api/seo-strict/", SeoMetadataView.as_view()),
+    path("api/seo-open/", _login_not_required(SeoMetadataView.as_view(partial=True))),
     re_path(r"^positional/([\w-]+)/$", PositionalDetail.as_view()),
 ]
 

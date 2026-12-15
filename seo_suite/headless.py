@@ -75,7 +75,7 @@ from urllib.parse import unquote_to_bytes
 from django.core.exceptions import ObjectDoesNotExist
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse, QueryDict
 from django.urls import Resolver404, resolve
-from django.utils.cache import patch_cache_control
+from django.utils.cache import patch_cache_control, patch_vary_headers
 from django.utils.encoding import repercent_broken_unicode
 from django.views import View
 
@@ -475,33 +475,41 @@ def _retarget(request, path: str):
     return clone
 
 
-# The request headers an anonymous page request keeps: what host and scheme are built from.
-_PAGE_META = frozenset(
-    {
-        "HTTP_HOST",
-        "SERVER_NAME",
-        "SERVER_PORT",
-        "SCRIPT_NAME",
-        "HTTPS",
-        "wsgi.url_scheme",
-        "HTTP_X_FORWARDED_HOST",
-        "HTTP_X_FORWARDED_PORT",
-        "HTTP_X_FORWARDED_PROTO",
-    }
-)
+# What an anonymous page request keeps of the caller's META: the server values
+# host and scheme are built from. Client headers come from _client_headers().
+_PAGE_META = frozenset({"SERVER_NAME", "SERVER_PORT", "SCRIPT_NAME", "HTTPS", "wsgi.url_scheme"})
+
+
+def _client_headers() -> list[str]:
+    """The request headers (META keys) the answer depends on: ``Host`` and what Django reads by setting.
+
+    Only these are copied into the page request, and the response varies on
+    each, so a shared cache never serves one host's absolute URLs to another.
+    """
+    from django.conf import settings
+
+    keys = ["HTTP_HOST"]
+    if settings.USE_X_FORWARDED_HOST:
+        keys.append("HTTP_X_FORWARDED_HOST")
+    if settings.USE_X_FORWARDED_PORT:
+        keys.append("HTTP_X_FORWARDED_PORT")
+    if settings.SECURE_PROXY_SSL_HEADER:
+        keys.append(settings.SECURE_PROXY_SSL_HEADER[0])
+    return keys
+
+
+def _header_name(meta_key: str) -> str:
+    """``HTTP_X_FORWARDED_HOST`` -> ``X-Forwarded-Host``."""
+    return meta_key.removeprefix("HTTP_").replace("_", "-").title()
 
 
 class _PageRequest(HttpRequest):
     """A fresh, anonymous GET request for the target page (no copy of the caller's request)."""
 
     def __init__(self, request, path: str, path_info: str):
-        from django.conf import settings
-
         super().__init__()
         self._base_scheme = request._get_scheme()
-        allowed = set(_PAGE_META)
-        if settings.SECURE_PROXY_SSL_HEADER:
-            allowed.add(settings.SECURE_PROXY_SSL_HEADER[0])
+        allowed = _PAGE_META.union(_client_headers())
         self.META = {key: value for key, value in request.META.items() if key in allowed}
         self.META.update({"PATH_INFO": path_info, "QUERY_STRING": "", "REQUEST_METHOD": "GET"})
         self.method = "GET"
@@ -575,8 +583,42 @@ def _view_language(request, path_info: str, urlconf) -> str | None:
     return language
 
 
+_LOGIN_REQUIRED_MIDDLEWARE = "django.contrib.auth.middleware.LoginRequiredMiddleware"
+
+
+def _login_required_by_default() -> bool:
+    """Whether ``LoginRequiredMiddleware`` (Django 5.1+) or a subclass is in ``MIDDLEWARE``."""
+    from django.conf import settings
+    from django.utils.module_loading import import_string
+
+    try:
+        base = import_string(_LOGIN_REQUIRED_MIDDLEWARE)
+    except ImportError:  # Django < 5.1
+        return False
+    for entry in settings.MIDDLEWARE:
+        if entry == _LOGIN_REQUIRED_MIDDLEWARE:
+            return True
+        try:
+            middleware = import_string(entry)
+        except ImportError:
+            continue
+        if isinstance(middleware, type) and issubclass(middleware, base):
+            return True
+    return False
+
+
+def _declared_public(match) -> bool:
+    """Whether the view class or view function sets ``seo_headless_public = True``."""
+    owner = getattr(match.func, "view_class", match.func)
+    return getattr(owner, "seo_headless_public", False) is True
+
+
 def _protected(match) -> bool:
     """Whether the target is behind an access check the headless view would skip.
+
+    With ``LoginRequiredMiddleware`` every view is private unless Django's
+    ``login_not_required`` marked it (``login_required = False`` on the view
+    function); ``seo_headless_public`` does not override that.
 
     A class view with Django's ``AccessMixin`` (``LoginRequiredMixin``,
     ``PermissionRequiredMixin``, ``UserPassesTestMixin``) or a decorated view
@@ -585,6 +627,8 @@ def _protected(match) -> bool:
     ``seo_headless_public = True``, which covers its own access mixins and
     decorators on ``dispatch()``, never a decorator on the URL pattern.
     """
+    if getattr(match.func, "login_required", True) is not False and _login_required_by_default():
+        return True
     view_class = getattr(match.func, "view_class", None)
     wrapped = getattr(match.func, "__wrapped__", None)
     if wrapped is not None and (view_class is None or wrapped is not _dispatch_wrapped(view_class)):
@@ -620,9 +664,11 @@ class SeoMetadataView(View):
     never run). The hook returns the object whose public metadata may be shown,
     or ``None`` (a draft, an unpublished or a missing object), which gives 404;
     so does ``Http404``, ``DoesNotExist`` or any other error in the hook (logged).
-    Without a hook the answer holds the global, site, path-rule and provider
-    layers only and says ``"partial": true`` (``partial = False`` turns those
-    answers into 404s). A target behind ``LoginRequiredMixin`` and the other
+    Without a hook the answer is 404, unless the view sets ``partial = True``
+    and the target view (class or function) sets ``seo_headless_public = True``:
+    then it holds the global, site, path-rule and provider layers only and says
+    ``"partial": true``. With ``LoginRequiredMiddleware`` only targets marked
+    ``login_not_required`` answer. A target behind ``LoginRequiredMixin`` and the other
     access mixins, or wrapped in a decorator, is 404 unless its view class sets
     ``seo_headless_public = True``.
 
@@ -634,7 +680,8 @@ class SeoMetadataView(View):
     Responses: 200 with the data plus ``partial``; 400 for a missing or
     malformed ``path`` or ``lang``; 404 when the path does not resolve (before
     any query), the target is protected, or the hook declines. 200 responses get
-    ``Cache-Control: public, max-age=<max_age>``. Every response is
+    ``Cache-Control: public, max-age=<max_age>`` and ``Vary`` on ``Host`` and
+    each forwarded header Django is set to read. Every response is
     ``X-Robots-Tag: noindex``. CORS and rate limits are the project's.
     """
 
@@ -642,7 +689,7 @@ class SeoMetadataView(View):
     #: Seconds for ``Cache-Control: public, max-age``.
     max_age: int = 0
     #: Answer targets without the hook with the partial layers (``False``: 404).
-    partial: bool = True
+    partial: bool = False
 
     def dispatch(self, request, *args, **kwargs):
         response = super().dispatch(request, *args, **kwargs)
@@ -672,7 +719,7 @@ class SeoMetadataView(View):
             return _error(404, "no public metadata for this path")
         view_class = getattr(match.func, "view_class", None)
         if not callable(getattr(view_class, "get_seo_headless_object", None)):
-            if not self.partial:
+            if not (self.partial and _declared_public(match)):
                 return _error(404, "no public metadata for this path")
             return self._data_response(resolve_seo(page_request, language=language), partial=True)
         page_request.resolver_match = match
@@ -705,4 +752,5 @@ class SeoMetadataView(View):
         data["partial"] = partial
         response = JsonResponse(data)
         patch_cache_control(response, public=True, max_age=max(int(self.max_age), 0))
+        patch_vary_headers(response, [_header_name(key) for key in _client_headers()])
         return response
