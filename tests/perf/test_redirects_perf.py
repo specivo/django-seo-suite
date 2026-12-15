@@ -132,7 +132,9 @@ def test_404_added_latency(redirect_data, perf_report, cache_ttl, matched):
         if cache_ttl:
             _added_latency(requests[:200])  # fill the cache
         p95 = _added_latency(requests)
-    budget = 0.0005 if cache_ttl else 0.002
+    # Misses are never cached (visitor paths would flood the cache), so a miss costs
+    # the one indexed query with the cache on too and has the cache-off budget.
+    budget = 0.0005 if cache_ttl and matched else 0.002
     label = f"404 added latency p95, {'match' if matched else 'no match'}, cache {'on' if cache_ttl else 'off'}"
     perf_report.add(label, f"{p95 * 1000:.3f} ms", f"≤ {budget * 1000:g} ms (fail > 5 ms)")
     assert p95 < 0.005
