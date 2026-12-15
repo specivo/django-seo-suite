@@ -43,14 +43,22 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.message import Message
 from urllib.parse import urlsplit
 
 from .. import __version__
 from .records import record_from_response
 
-__all__ = ["CHECK_REQUEST_META", "ContainmentLost", "FetchOptions", "HttpFetcher", "InProcessFetcher", "user_agent"]
+__all__ = [
+    "CHECK_REQUEST_META",
+    "ContainmentLost",
+    "FetchOptions",
+    "Fetched",
+    "HttpFetcher",
+    "InProcessFetcher",
+    "user_agent",
+]
 
 logger = logging.getLogger("seo_suite")
 
@@ -76,6 +84,36 @@ class FetchOptions:
     rate: float = 2.0
     concurrency: int = 1
     use_env_proxy: bool = False
+    #: ``User-Agent`` of the requests; ``None``: the snapshot's (:func:`user_agent`).
+    agent: str | None = None
+
+    @property
+    def user_agent(self) -> str:
+        return self.agent or user_agent()
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """One response as read: status (``None`` when the request failed), lower-cased headers, decoded body.
+
+    ``body`` is ``None`` when nothing was read; ``truncated``: the body was longer than ``max_bytes``.
+    """
+
+    url: str
+    status: int | None
+    headers: dict = field(default_factory=dict)
+    body: str | None = None
+    error: str | None = None
+    truncated: bool = False
+
+    def record(self) -> dict:
+        """The snapshot record of this response."""
+        if self.status is None and self.error is not None:
+            return {"url": self.url, "status": None, "error": self.error}
+        record = record_from_response(self.url, self.status, self.headers, self.body)
+        if self.truncated:
+            record["truncated"] = True
+        return record
 
 
 def _decode(body: bytes, content_type: str) -> str:
@@ -152,7 +190,7 @@ class InProcessFetcher:
         from django.test import RequestFactory
 
         self.options = options
-        self.factory = RequestFactory(HTTP_HOST=options.host, HTTP_USER_AGENT=user_agent())
+        self.factory = RequestFactory(HTTP_HOST=options.host, HTTP_USER_AGENT=options.user_agent)
         self.handler = WSGIHandler()
         self._stack = contextlib.ExitStack()
 
@@ -178,6 +216,10 @@ class InProcessFetcher:
         return f"{'https' if self.options.secure else 'http'}://{self.options.host}{target}"
 
     def fetch(self, target: str) -> dict:
+        return self.fetch_response(target).record()
+
+    def fetch_response(self, target: str) -> Fetched:
+        """One GET, rolled back; :class:`ContainmentLost` propagates, any other failure becomes ``error``."""
         url = self.url_for(target)
         try:
             with rolled_back():
@@ -185,15 +227,15 @@ class InProcessFetcher:
                 body = self._body(response)
         except ContainmentLost:
             raise
-        except Exception as exc:  # noqa: BLE001 - one failing URL must not stop the snapshot
-            logger.debug("seo_suite: snapshot of %s failed", target, exc_info=True)
-            return {"url": url, "status": None, "error": f"{type(exc).__name__}: {exc}"[:300]}
-        headers = {name.lower(): [value] for name, value in response.items()}
+        except Exception as exc:  # noqa: BLE001 - one failing URL must not stop the run
+            logger.debug("seo_suite: request of %s failed", target, exc_info=True)
+            return Fetched(url, None, error=f"{type(exc).__name__}: {exc}"[:300])
+        headers: dict[str, list[str]] = {}
+        for name, value in response.items():
+            headers.setdefault(name.lower(), []).append(value)
         content_type = response.get("Content-Type", "")
-        record = record_from_response(url, response.status_code, headers, _decode(body, content_type))
-        if len(body) > self.options.max_bytes:
-            record["truncated"] = True
-        return record
+        truncated = len(body) > self.options.max_bytes
+        return Fetched(url, response.status_code, headers, _decode(body, content_type), truncated=truncated)
 
     def _body(self, response) -> bytes:
         limit = self.options.max_bytes
@@ -292,21 +334,26 @@ class HttpFetcher:
         return f"{self.scheme}://{self.netloc}{self.prefix}{target}"
 
     def fetch(self, target: str) -> dict:
+        return self.fetch_response(target).record()
+
+    def fetch_response(self, target: str) -> Fetched:
         url = self.url_for(target)
         if not _plain_path(target) or urlsplit(url).hostname != self.host:
-            return {"url": url, "status": None, "error": "refused: not a path on the base URL's host"}
+            return Fetched(url, None, error="refused: not a path on the base URL's host")
         self.limiter.wait()
-        request = urllib.request.Request(url, headers={"User-Agent": user_agent(), "Accept": "text/html,*/*;q=0.5"})
+        request = urllib.request.Request(
+            url, headers={"User-Agent": self.options.user_agent, "Accept": "text/html,*/*;q=0.5"}
+        )
         try:
             response = self.opener.open(request, timeout=self.options.timeout)
         except urllib.error.HTTPError as error:  # 3xx (not followed), 4xx and 5xx
             response = error
         except Exception as exc:  # noqa: BLE001 - network errors of every kind become a failed record
-            return {"url": url, "status": None, "error": f"{type(exc).__name__}: {exc}"[:300]}
+            return Fetched(url, None, error=f"{type(exc).__name__}: {exc}"[:300])
         try:
-            return self._record(url, response)
+            return self._read(url, response)
         except Exception as exc:  # noqa: BLE001 - a body that breaks mid-read
-            return {"url": url, "status": None, "error": f"{type(exc).__name__}: {exc}"[:300]}
+            return Fetched(url, None, error=f"{type(exc).__name__}: {exc}"[:300])
         finally:
             with contextlib.suppress(Exception):
                 response.close()
@@ -314,7 +361,7 @@ class HttpFetcher:
     def fetch_text(self, target: str) -> tuple[int, str] | None:
         """``(status, text)`` of a plain-text resource such as ``/robots.txt``; ``None`` on failure."""
         self.limiter.wait()
-        request = urllib.request.Request(self.url_for(target), headers={"User-Agent": user_agent()})
+        request = urllib.request.Request(self.url_for(target), headers={"User-Agent": self.options.user_agent})
         try:
             response = self.opener.open(request, timeout=self.options.timeout)
         except urllib.error.HTTPError as error:
@@ -331,16 +378,16 @@ class HttpFetcher:
             with contextlib.suppress(Exception):
                 response.close()
 
-    def _record(self, url: str, response) -> dict:
+    def _read(self, url: str, response) -> Fetched:
         status = getattr(response, "status", None) or response.getcode()
         message = response.headers
         headers = {name.lower(): list(message.get_all(name) or []) for name in set(message.keys())}
         body = response.read(self.options.max_bytes + 1) or b""
         content_type = message.get("Content-Type", "")
-        record = record_from_response(url, status, headers, _decode(body[: self.options.max_bytes], content_type))
-        if len(body) > self.options.max_bytes:
-            record["truncated"] = True
-        return record
+        return Fetched(
+            url, status, headers, _decode(body[: self.options.max_bytes], content_type),
+            truncated=len(body) > self.options.max_bytes,
+        )  # fmt: skip
 
     def fetch_many(self, targets: list[str]) -> list[dict]:
         if self.options.concurrency <= 1:

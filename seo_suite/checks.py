@@ -55,6 +55,8 @@ ID                        Level    Condition
 ``seo_suite.W041``        Warning  a ``NewsSitemap`` section has no ``publication_name`` or ``publication_date_field``
 ``seo_suite.W042``        Warning  a ``NewsSitemap`` window is not 0-2 days (exclusive of 0) or ``limit`` not 1-1,000
 ``seo_suite.W045``        Warning  a ``NewsSitemap`` ``publication_date_field`` is missing, not a date or not indexed
+``seo_suite.E050``        Error    ``CHECKS`` (``seo_check``) has a value of the wrong type or an unknown URL source
+``seo_suite.W050``        Warning  ``CHECKS`` has an unknown key, or ``RULES`` names no rule or a bad severity
 ========================  =======  ===========================================================
 """
 
@@ -712,6 +714,10 @@ from .sitemaps.checks import check_news_sitemaps  # noqa: E402
 # isort: split
 from .indexnow.checks import check_indexnow_config, check_indexnow_settings  # noqa: E402
 
+# --- seo_check (E050, W050): seo_suite/checking/checks.py ---
+# isort: split
+from .checking.checks import check_seo_check_settings  # noqa: E402
+
 ALL_CHECKS = (
     check_resolver_class,
     check_callables,
@@ -747,6 +753,8 @@ ALL_CHECKS = (
     check_indexnow_config,
     # news sitemaps
     check_news_sitemaps,
+    # seo_check
+    check_seo_check_settings,
 )
 
 

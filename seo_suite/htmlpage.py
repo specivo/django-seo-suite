@@ -131,12 +131,17 @@ class JsonLdBlock:
 
     ``hash`` covers the parsed JSON written with sorted keys, so formatting changes do not
     change it; a block that is not valid JSON is hashed as text and has ``valid=False``.
+    ``text`` is the script's text as served (empty when it is longer than
+    ``MAX_JSONLD_CHARS``); ``error`` says why ``valid`` is false: ``"too_large"``
+    or ``"invalid_json: <reason>"``.
     """
 
     types: tuple[str, ...]
     hash: str
     valid: bool = True
     items: tuple[JsonLdItem, ...] = ()
+    text: str = field(default="", repr=False, compare=False)
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -199,15 +204,16 @@ def _canonical_json(data) -> str:
 
 def jsonld_block(text: str) -> JsonLdBlock:
     """The types, hash and typed items of one JSON-LD script's text."""
+    if len(text) > MAX_JSONLD_CHARS:
+        return JsonLdBlock((), _sha256(text.strip()), valid=False, error="too_large")
     try:
-        data = json.loads(text) if len(text) <= MAX_JSONLD_CHARS else None
-    except (ValueError, RecursionError):
-        data = None
-    if data is None:
-        return JsonLdBlock((), _sha256(text.strip()), valid=False)
+        data = json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        reason = "nested too deeply" if isinstance(exc, RecursionError) else str(exc)
+        return JsonLdBlock((), _sha256(text.strip()), valid=False, text=text, error=f"invalid_json: {reason}"[:200])
     items = tuple(_typed_items(data))[:MAX_REPEATS]
     types = tuple(sorted({item.type for item in items}))
-    return JsonLdBlock(types, _sha256(_canonical_json(data)), items=items)
+    return JsonLdBlock(types, _sha256(_canonical_json(data)), items=items, text=text)
 
 
 def _typed_items(data, depth: int = 0):
