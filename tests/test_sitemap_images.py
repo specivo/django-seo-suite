@@ -216,26 +216,29 @@ class TestLimit:
         assert len(read) == 1001
 
 
+#: A signature value that cannot appear in a logged memory address (not hexadecimal).
+SIG = "zqSIGwx"
+
 SIGNED = {
     "s3 sigv4": "https://bucket.s3.amazonaws.com/a.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256"
-    "&X-Amz-Credential=AKIA%2F20261215&X-Amz-Date=20261215T000000Z&X-Amz-Expires=3600&X-Amz-Signature=abc",
+    f"&X-Amz-Credential=AKIA%2F20261215&X-Amz-Date=20261215T000000Z&X-Amz-Expires=3600&X-Amz-Signature={SIG}",
     "s3 credential only": "https://bucket.s3.amazonaws.com/a.jpg?x-amz-credential=AKIA",
-    "s3 sigv2": "https://bucket.s3.amazonaws.com/a.jpg?AWSAccessKeyId=AKIA&Expires=1&Signature=abc",
-    "gcs v4": "https://storage.googleapis.com/b/a.jpg?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=abc",
-    "gcs v2": "https://storage.googleapis.com/b/a.jpg?GoogleAccessId=x%40y&Expires=1&Signature=abc",
-    "cloudfront canned": "https://d1.cloudfront.net/a.jpg?Expires=1&Signature=abc&Key-Pair-Id=K1",
-    "cloudfront custom": "https://d1.cloudfront.net/a.jpg?Policy=eyJ9&Signature=abc&Key-Pair-Id=K1",
-    "azure sas": "https://acct.blob.core.windows.net/c/a.jpg?sv=2022-11-02&se=2026-12-16T00%3A00Z&sr=b&sp=r&sig=abc",
-    "azure stored policy": "https://acct.blob.core.windows.net/c/a.jpg?si=policy1&sig=abc",
+    "s3 sigv2": f"https://bucket.s3.amazonaws.com/a.jpg?AWSAccessKeyId=AKIA&Expires=1&Signature={SIG}",
+    "gcs v4": f"https://storage.googleapis.com/b/a.jpg?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature={SIG}",
+    "gcs v2": f"https://storage.googleapis.com/b/a.jpg?GoogleAccessId=x%40y&Expires=1&Signature={SIG}",
+    "cloudfront canned": f"https://d1.cloudfront.net/a.jpg?Expires=1&Signature={SIG}&Key-Pair-Id=K1",
+    "cloudfront custom": f"https://d1.cloudfront.net/a.jpg?Policy=eyJ9&Signature={SIG}&Key-Pair-Id=K1",
+    "azure sas": f"https://acct.blob.core.windows.net/c/a.jpg?sv=2022-11-02&se=2026-12-16T00%3A00Z&sr=b&sp=r&sig={SIG}",
+    "azure stored policy": f"https://acct.blob.core.windows.net/c/a.jpg?si=policy1&sig={SIG}",
     "s3 expires only": "https://bucket.s3.amazonaws.com/a.jpg?X-Amz-Date=20261215T000000Z&X-Amz-Expires=3600",
-    "s3 encoded name": "https://bucket.s3.amazonaws.com/a.jpg?X%2DAmz%2DSignature=abc",
-    "alibaba oss": "https://b.oss-cn-hangzhou.aliyuncs.com/a.jpg?OSSAccessKeyId=k&Expires=1&Signature=abc",
-    "backblaze b2": "https://f000.backblazeb2.com/file/b/a.jpg?Authorization=abc",
-    "akamai": "https://cdn.example.net/a.jpg?hdnts=exp%3D1~acl%3D%2F*~hmac%3Dabc",
-    "akamai token": "https://cdn.example.net/a.jpg?__token__=exp%3D1~hmac%3Dabc",
-    "tencent cos": "https://b.cos.ap-beijing.myqcloud.com/a.jpg?q-sign-algorithm=sha1&q-signature=abc",
-    "edge token": "https://cdn.example.net/a.jpg?token=abc&expires=1",
-    "firebase": "https://firebasestorage.googleapis.com/v0/b/x/o/a.jpg?alt=media&token=abc",
+    "s3 encoded name": f"https://bucket.s3.amazonaws.com/a.jpg?X%2DAmz%2DSignature={SIG}",
+    "alibaba oss": f"https://b.oss-cn-hangzhou.aliyuncs.com/a.jpg?OSSAccessKeyId=k&Expires=1&Signature={SIG}",
+    "backblaze b2": f"https://f000.backblazeb2.com/file/b/a.jpg?Authorization={SIG}",
+    "akamai": f"https://cdn.example.net/a.jpg?hdnts=exp%3D1~acl%3D%2F*~hmac%3D{SIG}",
+    "akamai token": f"https://cdn.example.net/a.jpg?__token__=exp%3D1~hmac%3D{SIG}",
+    "tencent cos": f"https://b.cos.ap-beijing.myqcloud.com/a.jpg?q-sign-algorithm=sha1&q-signature={SIG}",
+    "edge token": f"https://cdn.example.net/a.jpg?token={SIG}&expires=1",
+    "firebase": f"https://firebasestorage.googleapis.com/v0/b/x/o/a.jpg?alt=media&token={SIG}",
 }
 
 
@@ -267,7 +270,7 @@ class TestSignedUrls:
             locs = _image_locs(_sitemap([_Item("a")], lambda item: [url, "/ok.jpg"]))
         assert locs == [["https://example.com/ok.jpg"]]
         assert "signed, expiring URL" in caplog.text
-        assert "abc" not in caplog.text  # the signature is never logged
+        assert SIG not in caplog.text  # the signature is never logged
 
     @override_settings(DEBUG=True)
     def test_raises_under_debug(self):
@@ -279,10 +282,10 @@ class TestSignedUrls:
 
     @override_settings(DEBUG=True)
     def test_debug_message_hides_tokens_in_the_path(self):
-        url = "https://cdn.example.net/secret-token-xyz/" + "p" * 100 + ".jpg?Expires=1&Signature=abc"
+        url = "https://cdn.example.net/secret-token-xyz/" + "p" * 100 + f".jpg?Expires=1&Signature={SIG}"
         with pytest.raises(UnstableImageURL) as excinfo:
             _urls(_sitemap([_Item("a")], lambda item: [url]))
-        assert "abc" not in str(excinfo.value)
+        assert SIG not in str(excinfo.value)
         assert ".jpg" not in str(excinfo.value)  # the path is cut at 80 characters
 
     @override_settings(DEBUG=True)
