@@ -55,8 +55,10 @@ def test_finalize_overhead(monkeypatch):
     monkeypatch.setattr(metadata, "_finalize_robots", lambda value: None if value is metadata.UNSET else value)
     passthrough = min(_per_call(layer.finalize, ITERATIONS // 5) for _round in range(3))
     overhead = normalised / passthrough - 1
-    print(f"\nfinalize: {normalised * 1e6:.2f} µs normalised, {passthrough * 1e6:.2f} µs pass-through, "
-          f"overhead {overhead:+.1%}")
+    print(
+        f"\nfinalize: {normalised * 1e6:.2f} µs normalised, {passthrough * 1e6:.2f} µs pass-through, "
+        f"overhead {overhead:+.1%}"
+    )
     # finalize is a small part of a resolution; the budget is on the whole resolution (5 %).
     assert normalised - passthrough < 2e-6
 
@@ -81,6 +83,8 @@ def test_default_resolution_overhead(monkeypatch):
     monkeypatch.setattr(metadata, "_finalize_robots", lambda value: None if value is metadata.UNSET else value)
     passthrough = best()
     overhead = normalised / passthrough - 1
-    print(f"\ndefault resolution: {normalised * 1e6:.1f} µs normalised, {passthrough * 1e6:.1f} µs pass-through, "
-          f"overhead {overhead:+.1%}")
+    print(
+        f"\ndefault resolution: {normalised * 1e6:.1f} µs normalised, {passthrough * 1e6:.1f} µs pass-through, "
+        f"overhead {overhead:+.1%}"
+    )
     assert overhead < 0.05

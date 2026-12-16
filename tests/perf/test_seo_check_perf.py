@@ -60,11 +60,12 @@ def _chunked(args: list[str], chunk: int, count: int) -> int:
         assert runs <= count // chunk + 2
 
 
-def _check(perf_report, tmp_path, settings, *, name: str, mode: str, chunk: int):
+def _check(perf_report, tmp_path, settings, *, name: str, mode: str, chunk: int, label: str = "", **seo):
     count = data_size(name)
     paths = _paths_file(tmp_path, count)
     output, state = tmp_path / "findings.jsonl", tmp_path / "check.sqlite3"
-    settings.SEO_SUITE = {**settings.SEO_SUITE, "CANONICAL_DOMAIN": HOST}
+    settings.SEO_SUITE = {**settings.SEO_SUITE, "CANONICAL_DOMAIN": HOST, **seo}
+    label = f"{mode}{label}"
     args = ["--mode", mode, "--urls-file", str(paths), "--state", str(state), "--format", "jsonl",
             "--output", str(output), "--fail-on", "never"]  # fmt: skip
 
@@ -82,9 +83,9 @@ def _check(perf_report, tmp_path, settings, *, name: str, mode: str, chunk: int)
             rules[rule] = rules.get(rule, 0) + 1
     rate = count / seconds
     findings = sum(rules.values())
-    perf_report.add(f"seo_check {mode} peak memory", f"{peak / 1024 / 1024:.1f} MB", "< 150 MB", f"{count:,}")
+    perf_report.add(f"seo_check {label} peak memory", f"{peak / 1024 / 1024:.1f} MB", "< 150 MB", f"{count:,}")
     perf_report.add(
-        f"seo_check {mode} rate (tracing on)",
+        f"seo_check {label} rate (tracing on)",
         f"{rate:,.0f} URLs/s, {seconds:.0f} s in {runs} runs of {chunk:,}, {findings:,} findings",
         f">= {RENDER_RATE_BUDGET:.0f}/s" if mode == "render" else "",
         f"{count:,}",
@@ -96,6 +97,19 @@ def _check(perf_report, tmp_path, settings, *, name: str, mode: str, chunk: int)
 def test_resolve_mode(perf_db, perf_report, tmp_path, settings):
     count, rules, _rate = _check(perf_report, tmp_path, settings, name="check_urls", mode="resolve", chunk=100_000)
     assert rules.get("title.missing") == count
+
+
+def test_resolve_mode_with_jsonld(perf_db, perf_report, tmp_path, settings):
+    """Resolve mode with three JSON-LD blocks a page, so every ``jsonld.*`` rule runs on each URL."""
+    defaults = {**settings.SEO_SUITE.get("DEFAULTS", {}), "og": {"site_name": "Example"}}
+    count, rules, _rate = _check(
+        perf_report, tmp_path, settings, name="check_urls", mode="resolve", chunk=100_000, label=" + jsonld",
+        DEFAULT_SCHEMA_PROFILES=["WebPage", "WebSite", "Organization"], DEFAULTS=defaults,
+    )  # fmt: skip
+    # Recommended properties the global layer cannot fill (no object: WebPage name and url;
+    # Organization logo): three infos a page, and nothing else from the profiles.
+    assert rules.get("jsonld.recommended") == 3 * count
+    assert not {rule for rule in rules if rule.startswith("jsonld.")} - {"jsonld.recommended"}
 
 
 def test_render_mode(perf_db, perf_report, tmp_path, settings):
