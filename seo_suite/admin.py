@@ -59,7 +59,7 @@ class RobotsTxtAdmin(AiCrawlerPresetsMixin, IndexingGuardNoticeMixin, admin.Mode
     def get_changeform_initial_data(self, request):
         # Start a new version from the current live (global) content, so editing
         # and saving feels like "edit the current robots.txt".
-        # Sitemap lines naming a hidden sitemap are not served, and the add form refuses them.
+        # Lines naming a hidden sitemap are not served, and the add form refuses them.
         active = RobotsTxt.get_active(None)
         return {"content": without_hidden_sitemaps(active.content)} if active else {}
 
@@ -69,8 +69,8 @@ class RobotsTxtAdmin(AiCrawlerPresetsMixin, IndexingGuardNoticeMixin, admin.Mode
             self.message_user(
                 request,
                 gettext(
-                    "This version has Sitemap lines that name a hidden sitemap (SITEMAP_HIDDEN). They are left "
-                    "out when robots.txt is served."
+                    "This version has lines that name a hidden sitemap (SITEMAP_HIDDEN). They are left out "
+                    "when robots.txt is served."
                 ),
                 level=messages.WARNING,
             )

@@ -22,8 +22,9 @@ class RobotsTxtView(View):
     While the indexing guard is active the view serves ``Disallow: /`` with no
     ``Sitemap:`` lines. That path reads neither the database nor the body cache.
 
-    A ``Sitemap:`` line that names a hidden sitemap (``SITEMAP_HIDDEN``) is never
-    served, whichever version or cached body it comes from.
+    A line that names a hidden sitemap (``SITEMAP_HIDDEN``), a ``Sitemap:`` line,
+    a rule or a comment alike, is never served, whichever version or cached body
+    it comes from.
     """
 
     def get(self, request, *args, **kwargs):

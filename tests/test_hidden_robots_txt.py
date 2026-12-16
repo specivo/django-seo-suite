@@ -68,6 +68,15 @@ class TestFilter:
             f"Sitemap: https://example.com/{SECRET.upper()}/sitemap.xml",
             f"Sitemap: https://example.com/{SECRET}/other.xml  # old",
             f"Sitemap: /{SECRET}/sitemap.xml",
+            f"Sitemaps: https://example.com/{SECRET}/sitemap.xml",  # Google matches the key by prefix
+            f"Sitemap-x: https://example.com/{SECRET}/sitemap.xml",
+            f"\vSitemap: https://example.com/{SECRET}/sitemap.xml",
+            f"\fSitemap: https://example.com/{SECRET}/sitemap.xml",
+            f"\u00a0Sitemap: https://example.com/{SECRET}/sitemap.xml",
+            f"# Sitemap: /{SECRET}/sitemap.xml",  # a comment: any line naming a hidden path goes
+            f"Disallow: /{SECRET}/",
+            f"Allow: /%{ord(SECRET[0]):X}{SECRET[1:].upper()}/",
+            f"X-Unknown-Key: /{SECRET}/sitemap.xml",
         ],
     )
     def test_hidden_lines_are_dropped(self, hide, line):
@@ -80,9 +89,8 @@ class TestFilter:
         [
             PUBLIC_LINE,
             f"Sitemap: https://example.com/{SECRET}x/sitemap.xml",  # another name
-            f"Disallow: /{SECRET}/",  # not a Sitemap line: the admin refuses it, serving keeps it
             f"# Sitemap: is documented at /{SECRET}x/",
-            f"Sitemaps: https://example.com/{SECRET}/sitemap.xml",  # not the Sitemap key
+            f"Disallow: /sitemaps/{SECRET}x",
         ],
     )
     def test_other_lines_are_kept(self, hide, line):
@@ -286,6 +294,19 @@ class TestW038:
         _publish("User-agent: *\nsitemap:https://example.com/sitemap.xml # index\n")
         assert _ids(check_robots_public_index(databases=["default"])) == ["seo_suite.W038"]
         assert check_robots_public_index() == []
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "Sitemap: https://example.com/sitemap.xml",
+            "\ufeff\u00a0sitemaps:https://example.com/sitemap.xml",
+            "\v\fSITE-MAP https://example.com/sitemap.xml # the index",
+            "Sitemap : /sitemap.xml",
+        ],
+    )
+    def test_lenient_key_matching(self, no_public_index, line):
+        _publish(f"User-agent: *\n{line}\n")
+        assert _ids(check_robots_public_index(databases=["default"])) == ["seo_suite.W038"]
 
     def test_fallback(self, settings):
         _conf(

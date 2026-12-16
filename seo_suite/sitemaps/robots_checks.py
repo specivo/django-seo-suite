@@ -16,7 +16,6 @@ ID table is in that module's docstring.
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -24,8 +23,6 @@ from django.core import checks
 
 logger = logging.getLogger("seo_suite")
 
-#: The value of a ``Sitemap`` record (after the key, a colon or blanks), without a trailing comment.
-_SITEMAP_VALUE_RE = re.compile(r"﻿?[ \t]*site-?map(?:[ \t]*:|[ \t]+)[ \t]*([^#\s]*)", re.IGNORECASE)
 PUBLIC_INDEX_PATH = "/sitemap.xml"
 
 
@@ -62,7 +59,7 @@ def _robots_texts(databases) -> list[tuple[str, str]]:
 
 
 def check_hidden_sitemap_lines(app_configs=None, databases=None, **kwargs) -> list[checks.CheckMessage]:
-    """W037: the live robots.txt (or the fallback) has a ``Sitemap:`` line naming a hidden sitemap."""
+    """W037: the live robots.txt (or the fallback) has a line naming a hidden sitemap (any key, or a comment)."""
     from .hidden import hidden_sitemap_lines, hidden_sitemaps
 
     config = hidden_sitemaps()
@@ -74,7 +71,7 @@ def check_hidden_sitemap_lines(app_configs=None, databases=None, **kwargs) -> li
         if count:
             messages.append(
                 checks.Warning(
-                    f"{label} has {count} Sitemap line(s) naming a hidden sitemap. They are left out when "
+                    f"{label} has {count} line(s) naming a hidden sitemap. They are left out when "
                     "robots.txt is served.",
                     hint="Publish a robots.txt version without them (the admin's add form starts from the live "
                     "version with those lines removed). Submit hidden sitemaps in the search consoles only.",
@@ -99,7 +96,9 @@ def _public_index_paths() -> set[str]:
 
 
 def _sitemap_urls(text: str) -> list[str]:
-    return [match.group(1) for line in text.splitlines() if (match := _SITEMAP_VALUE_RE.match(line))]
+    from .hidden import robots_lines, sitemap_record_value
+
+    return [value for line in robots_lines(text) if (value := sitemap_record_value(line))]
 
 
 def check_robots_public_index(app_configs=None, databases=None, **kwargs) -> list[checks.CheckMessage]:

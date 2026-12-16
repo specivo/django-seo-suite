@@ -32,7 +32,7 @@ ID                        Level    Condition
 ``seo_suite.E033``        Error    the AI crawler data file shipped with the package cannot be loaded
 ``seo_suite.I030``        Info     the AI crawler data file was reviewed more than a year ago
 ``seo_suite.E034``        Error    a ``VERIFICATION`` entry is malformed (provider key, value, ``other`` name, shape)
-``seo_suite.W037``        Warning  the live robots.txt or the fallback has a ``Sitemap:`` line naming a hidden sitemap
+``seo_suite.W037``        Warning  the live robots.txt or the fallback has a line naming a hidden sitemap
 ``seo_suite.W038``        Warning  robots.txt points at the public sitemap index while ``public_index`` is ``False``
 ``seo_suite.E010``        Error    ``PURGE_BATCH_SIZE`` / ``PURGE_SLEEP`` / ``PURGE_ADMIN_MAX_SECONDS`` out of range
 ``seo_suite.E011``        Error    a purge target's retention, row cap or age field is not usable
