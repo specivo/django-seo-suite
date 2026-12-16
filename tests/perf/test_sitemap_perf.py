@@ -129,7 +129,8 @@ def test_noindex_filter_cost(sitemap_data, perf_report):
     ).median
     delta = with_filter / without - 1
     perf_report.add(
-        "10k page, noindex and cross-host filter on vs off", f"{with_filter:.2f} vs {without:.2f} s ({delta:+.0%})",
+        "10k page, noindex and cross-host filter on vs off",
+        f"{with_filter:.2f} vs {without:.2f} s ({delta:+.0%})",
         "<= +40 %",
     )
     assert delta <= 0.4
@@ -167,7 +168,8 @@ def test_index(sitemap_data, perf_report, client, settings):
     cached = time_rounds(lambda: client.get("/sitemap.xml"), rounds=5).median
     entries = response.content.count(b"<sitemap>")
     perf_report.add(
-        f"index, {entries} pages", f"cold {cold * 1000:.0f} ms ({queries} queries), cached {cached * 1000:.1f} ms",
+        f"index, {entries} pages",
+        f"cold {cold * 1000:.0f} ms ({queries} queries), cached {cached * 1000:.1f} ms",
         "<= 5 s cold, <= 50 ms cached",
     )
     assert cold <= 5 and cached <= 0.05

@@ -177,6 +177,18 @@ class TestInstallAndGo:
 
         assert "pro:Demo" in schema_registry
 
+    def test_pro_profile_validation_attributes_are_honoured(self):
+        from seo_suite.providers import Context
+        from seo_suite.schema import build_profiles, validate_jsonld
+
+        (block,) = build_profiles(["pro:Recipe"], None, Context(path="/"))
+        assert validate_jsonld(block) == []
+        broken = {"@context": "https://schema.org", "@type": "Recipe", "name": "x", "image": "/soup.png",
+                  "datePublished": "May 7"}  # fmt: skip
+        found = {(f.rule_id, f.path) for f in validate_jsonld(broken)}
+        assert found == {("jsonld.required", "$.recipeIngredient"), ("jsonld.url", "$.image"),
+                         ("jsonld.date", "$.datePublished")}  # fmt: skip
+
     def test_pro_renderer_and_signal(self):
         from django.template import Context as TplContext
         from django.template import Template
