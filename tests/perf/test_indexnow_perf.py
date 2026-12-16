@@ -108,6 +108,25 @@ def test_claim_and_build_one_batch(queue, perf_report):
     assert elapsed <= 5.0
 
 
+@pytest.mark.parametrize("batch", [1_000, 2_500])
+def test_claim_and_build_a_smaller_batch(queue, perf_report, batch):
+    """The batch size preference keeps the per-chunk budget: 8 + 5 queries per 500 rows."""
+    from seo_suite import preferences
+
+    preferences.set_value("INDEXNOW_BATCH_SIZE", batch)
+    try:
+        started = time.perf_counter()
+        report, queries = count_queries(sending.send_batch)
+        elapsed = time.perf_counter() - started
+    finally:
+        preferences.clear_value("INDEXNOW_BATCH_SIZE")
+    assert report.urls_sent == batch and report.requests == 1
+    query_budget = 8 + 5 * (batch // 500)
+    perf_report.add(f"claim + build + send one {batch:,} batch (preference): time", f"{elapsed:.2f} s", "<= 5 s")
+    perf_report.add("  queries", str(queries), f"<= {query_budget}")
+    assert queries <= query_budget and elapsed <= 5.0
+
+
 def test_drain_to_empty(queue, perf_db, perf_report):
     started = time.perf_counter()
     report = sending.send(max_seconds=None)

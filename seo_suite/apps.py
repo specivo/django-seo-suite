@@ -29,6 +29,15 @@ class SeoSuiteConfig(AppConfig):
 
         connect_sitemap_invalidation()
 
+        # --- admin preferences: built-in definitions, invalidation, checks ---
+        from .preferences import builtin
+        from .preferences import checks as preference_checks
+        from .preferences import store as preference_store
+
+        builtin.register_builtin()
+        preference_store.connect()
+        preference_checks.register_checks()
+
     @staticmethod
     def _install_admin_grouping() -> None:
         """Render the suite's apps as one 'SEO Suite' admin section (opt-out)."""
