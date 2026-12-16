@@ -1,10 +1,13 @@
 """Features tuned on the preferences page: IndexNow batch size and pacing, the news sitemap title."""
 
+import contextlib
 import datetime
+import gc
 from io import StringIO
 
 import pytest
 from django.apps import apps as django_apps
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.utils import timezone
 
@@ -14,6 +17,8 @@ from seo_suite.indexnow import tuning as tuning_module
 from seo_suite.indexnow.checks import check_indexnow_config, check_indexnow_settings
 from seo_suite.indexnow.config import indexnow_config, parse
 from seo_suite.indexnow.tuning import Pacer, Tuning, tuning
+from seo_suite.models import Preference
+from seo_suite.preferences import preference_registry
 from seo_suite.sitemaps import NewsSitemap
 from seo_suite.sitemaps.render import render_section_page
 from tests.indexnow_helpers import HOST, KEY, FakeOpener, indexnow_settings
@@ -327,6 +332,17 @@ def _old_news_title(self, item):
     return title if isinstance(title, str) and title.strip() else str(item)
 
 
+@contextlib.contextmanager
+def _listed(*names):
+    """``news_title_fields`` of every news sitemap (on the base class) for the block."""
+    saved = NewsSitemap.__dict__.get("news_title_fields")
+    NewsSitemap.news_title_fields = names
+    try:
+        yield
+    finally:
+        NewsSitemap.news_title_fields = saved
+
+
 class TestNewsTitle:
     def test_default_has_no_site_suffix(self, article, monkeypatch):
         """Regression: the F15 default is the SEO title without the suffix (Google's rule)."""
@@ -352,25 +368,65 @@ class TestNewsTitle:
         preferences.set_value("NEWS_TITLE_SOURCE", "str")
         assert _titles(_news()) == ["Rain in Spain"]
 
-    def test_field(self, article):
+    def test_listed_field(self, article):
         preferences.set_value("NEWS_TITLE_SOURCE", "field")
-        preferences.set_value("NEWS_TITLE_FIELD", "slug")  # a SlugField is a CharField
-        assert _titles(_news()) == ["rain"]
+        with _listed("slug"):
+            preferences.set_value("NEWS_TITLE_FIELD", "slug")  # a SlugField is a CharField
+            assert _titles(_news(news_title_fields=("slug",))) == ["rain"]
+
+    def test_field_choices_are_the_listed_fields(self):
+        with _listed("slug", "title"):
+            assert preference_registry.get("NEWS_TITLE_FIELD").choice_values() == ["", "slug", "title"]
+        gc.collect()  # sitemap classes made by earlier tests
+        assert preference_registry.get("NEWS_TITLE_FIELD").choice_values() == [""]
+
+    def test_unlisted_field_refused_on_save(self, article):
+        """Security review: only fields a developer listed can be picked (admin or API)."""
+        with pytest.raises(ValidationError):
+            preferences.set_value("NEWS_TITLE_FIELD", "title")
+        assert not Preference.objects.exists()
+
+    def test_unlisted_field_in_settings_is_never_read(self, article, settings, caplog):
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "NEWS_TITLE_SOURCE": "field", "NEWS_TITLE_FIELD": "slug"}
+        assert _titles(_news()) == ["Rain in Spain"]  # the SEO title path, then str(item); never "rain"
+        assert "not in news_title_fields" in caplog.text
+
+    def test_stale_row_for_an_unlisted_field_is_never_read(self, article, caplog):
+        """A row saved while the field was listed, read after it was removed from the list."""
+        gc.collect()  # sitemap classes made by earlier tests (they may list "slug")
+        preferences.set_value("NEWS_TITLE_SOURCE", "field")
+        Preference.objects.create(key="NEWS_TITLE_FIELD", value='"slug"')  # as if listed back then
+        assert _titles(_news()) == ["Rain in Spain"]
+        assert "NEWS_TITLE_FIELD" in caplog.text
+
+    def test_field_listed_on_another_sitemap_only_is_not_read(self, article):
+        """The list is per sitemap class: a field allowed for one news sitemap is not for another."""
+        preferences.set_value("NEWS_TITLE_SOURCE", "field")
+        other = type("_Other", (NewsSitemap,), {"news_title_fields": ("slug",)})
+        try:
+            preferences.set_value("NEWS_TITLE_FIELD", "slug")
+            assert _titles(_news()) == ["Rain in Spain"]
+            assert _titles(_news(news_title_fields=("slug",))) == ["rain"]
+        finally:
+            del other
 
     @pytest.mark.parametrize(
-        "field", ["", "missing", "get_absolute_url", "pk", "id", "published_at", "headline", "objects"]
+        "field", ["missing", "get_absolute_url", "pk", "id", "published_at", "headline", "objects"]
     )
-    def test_field_unusable_falls_back(self, article, field):
+    def test_listed_but_unusable_falls_back(self, article, field):
+        """Even a listed name is read only as a concrete text field (defence in depth)."""
         preferences.set_value("NEWS_TITLE_SOURCE", "field")
-        preferences.set_value("NEWS_TITLE_FIELD", field)
-        assert _titles(_news()) == ["Rain in Spain"]  # no SEO title: str(item)
+        with _listed(field):
+            preferences.set_value("NEWS_TITLE_FIELD", field)
+            assert _titles(_news()) == ["Rain in Spain"]  # no SEO title: str(item)
 
     def test_property_is_never_run(self, article):
         """Security review: a property (side effects, queries, private data) is not a field and is not read."""
         preferences.set_value("NEWS_TITLE_SOURCE", "field")
-        preferences.set_value("NEWS_TITLE_FIELD", "boom")
-        sitemap = _news(items=lambda self: [_Boom.objects.get()])
-        assert _titles(sitemap) == ["Rain in Spain"]
+        with _listed("boom"):
+            preferences.set_value("NEWS_TITLE_FIELD", "boom")
+            sitemap = _news(items=lambda self: [_Boom.objects.get()])
+            assert _titles(sitemap) == ["Rain in Spain"]
 
     def test_item_that_is_not_a_model_instance(self):
         from seo_suite.sitemaps.news import _field_title
@@ -384,7 +440,8 @@ class TestNewsTitle:
 
     def test_settings_value_used_without_row(self, article, settings):
         settings.SEO_SUITE = {**settings.SEO_SUITE, "NEWS_TITLE_SOURCE": "field", "NEWS_TITLE_FIELD": "slug"}
-        assert _titles(_news()) == ["rain"]
+        with _listed("slug"):
+            assert _titles(_news()) == ["rain"]
 
     def test_install_changes_nothing(self, article, monkeypatch, django_capture_on_commit_callbacks):
         """Item 19: with no saved row the news file is byte-identical to F15's; also after a reset."""
