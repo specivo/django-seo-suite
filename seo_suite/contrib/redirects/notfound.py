@@ -468,7 +468,7 @@ def evict(alias: str, *, max_seconds: float | None = EVICT_SECONDS) -> int:
 
     if connections[alias].in_atomic_block or not is_full(alias):
         return 0
-    deleted = delete_in_batches(evictable(alias), max_seconds=max_seconds).deleted
+    deleted = delete_in_batches(evictable(alias), sleep=0, max_seconds=max_seconds).deleted
     if deleted:
         with _state.lock:
             _state.cap_checked_at = None  # new paths may be added again before the next 5-minute read

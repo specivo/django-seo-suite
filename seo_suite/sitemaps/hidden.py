@@ -521,8 +521,9 @@ def strip_hidden_sitemap_lines(text: str, config: HiddenSitemaps | None = None) 
     comments and unknown keys alike, because lenient parsers and people read
     them all. Every other byte is kept, so the text comes back unchanged (the
     same object) when nothing is hidden or no line names a hidden path. If the
-    check itself fails, every ``Sitemap`` record is dropped (fail closed) and
-    the error logged.
+    check itself fails, the hidden paths cannot be known: every ``Sitemap``
+    record is dropped (fail closed) and the error logged, while other lines,
+    which may still name a hidden path, are kept.
     """
     try:
         config = hidden_sitemaps() if config is None else config

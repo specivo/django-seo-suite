@@ -67,7 +67,11 @@ def check_hidden_sitemap_lines(app_configs=None, databases=None, **kwargs) -> li
         return []
     messages = []
     for label, text in _robots_texts(databases):
-        count = len(hidden_sitemap_lines(text, config))
+        try:
+            count = len(hidden_sitemap_lines(text, config))
+        except Exception:  # noqa: BLE001 - a check must not crash the check run
+            logger.exception("seo_suite: check W037 could not read %s", label)
+            continue
         if count:
             messages.append(
                 checks.Warning(
@@ -82,17 +86,20 @@ def check_hidden_sitemap_lines(app_configs=None, databases=None, **kwargs) -> li
 
 
 def _public_index_paths() -> set[str]:
-    """``/sitemap.xml`` and the path the public index is mounted at in the URLconf, if it is."""
+    """The path the package's public index is mounted at; ``/sitemap.xml`` when the URLconf does not say.
+
+    Only the package's own index answers 404 with ``public_index: False``: a project serving its own file at
+    ``/sitemap.xml`` while the package's index is mounted elsewhere gets no warning for it.
+    """
     from django.urls import NoReverseMatch, reverse
 
-    paths = {PUBLIC_INDEX_PATH}
     try:
-        paths.add(reverse("seo_suite_sitemaps:index"))
+        return {reverse("seo_suite_sitemaps:index")}
     except NoReverseMatch:
         pass
     except Exception:  # noqa: BLE001 - a broken URLconf is reported by Django's own checks
         logger.debug("seo_suite: the URLconf could not be read for check W038", exc_info=True)
-    return paths
+    return {PUBLIC_INDEX_PATH}
 
 
 def _sitemap_urls(text: str) -> list[str]:

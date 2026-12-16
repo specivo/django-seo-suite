@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import time
 from datetime import timedelta
 from io import StringIO
 from unittest import mock
@@ -677,7 +678,7 @@ class TestEviction:
         with seo_suite(NOT_FOUND_LOG_RETENTION_DAYS=0, NOT_FOUND_LOG_MAX_ROWS=30):
             with mock.patch.object(maintenance, "_raw_delete", wraps=maintenance._raw_delete) as deletes:
                 assert notfound.prune() == 30
-        assert calls == [{"max_seconds": notfound.EVICT_SECONDS}]
+        assert calls == [{"sleep": 0, "max_seconds": notfound.EVICT_SECONDS}]  # no pause inside a request
         assert deletes.call_count >= 30 // 7  # one statement per key window, each in autocommit
 
     def test_eviction_stops_at_its_time_budget(self):
@@ -734,6 +735,45 @@ class TestEviction:
             call_command("seo_purge", "notfound", "--over-cap", "--dry-run", stdout=out, stderr=StringIO())
         assert "would delete (evicted) 4 rows" in out.getvalue()
         assert NotFoundPath.objects.count() == 10
+
+    @staticmethod
+    def purge(*args):
+        """Run seo_purge; return (stdout, exit code)."""
+        from django.core.management import load_command_class
+
+        command = load_command_class("seo_suite", "seo_purge")
+        out = StringIO()
+        call_command(command, *args, "--sleep", "0", stdout=out, stderr=StringIO())
+        return out.getvalue(), command.exit_code
+
+    def test_purge_over_cap_out_of_time_trims_nothing_while_evictable_rows_are_left(self):
+        seed_mixed()
+        seed(2, start=40)
+        with seo_suite(NOT_FOUND_LOG_MAX_ROWS=10, PURGE_BATCH_SIZE=2):
+            out, code = self.purge("notfound", "--over-cap", "--max-seconds", "0")
+        assert "deleted (evicted) 2 rows" in out
+        assert code == 2
+        assert NotFoundPath.objects.count() == 10  # 12 minus one eviction batch, no trim
+        assert {"/s10", "/s20", "/s21", "/s30", "/s31", "/s32", "/s40", "/s41"} <= set(rows())
+
+    def test_purge_retention_evicts_with_retention_off(self):
+        seed_mixed()
+        with seo_suite(NOT_FOUND_LOG_RETENTION_DAYS=0, NOT_FOUND_LOG_MAX_ROWS=10):
+            out, code = self.purge("--retention")
+        assert "deleted (evicted) 4 rows" in out
+        assert code == 0
+        assert not EVICTABLE & set(rows())
+
+    def test_purge_retention_out_of_time_with_nothing_evictable_is_done(self):
+        seed(3, days_old=1)  # full, but nothing evictable
+        from django.core.management import load_command_class
+
+        command = load_command_class("seo_suite", "seo_purge")
+        command.verbosity = 0
+        with seo_suite(NOT_FOUND_LOG_RETENTION_DAYS=0, NOT_FOUND_LOG_MAX_ROWS=3):
+            assert command._purge_by_retention(purge_registry.get("notfound"), time.monotonic() - 1) is False
+        assert command.exit_code == 0
+        assert NotFoundPath.objects.count() == 3
 
 
 # --- seo_purge ----------------------------------------------------------------------

@@ -332,6 +332,36 @@ class TestW038:
         _conf(settings, ROBOTS_SITEMAP_URLS=["/sitemap.xml"])
         assert check_robots_public_index() == []
 
+    def test_index_mounted_elsewhere(self, settings, monkeypatch):
+        """The project's own /sitemap.xml is not the package's index: only the reversed path counts."""
+        import django.urls
+
+        monkeypatch.setattr(django.urls, "reverse", lambda name, *a, **kw: "/maps/index.xml")
+        _conf(settings, {"secret_path": SECRET, "public_index": False}, ROBOTS_SITEMAP_URLS=["/sitemap.xml"])
+        assert check_robots_public_index() == []
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "ROBOTS_SITEMAP_URLS": ["/maps/index.xml"]}
+        assert _ids(check_robots_public_index()) == ["seo_suite.W038"]
+
+    def test_index_not_in_the_urlconf_falls_back_to_sitemap_xml(self, settings, monkeypatch):
+        import django.urls
+
+        def no_match(*args, **kwargs):
+            raise django.urls.NoReverseMatch("not mounted")
+
+        monkeypatch.setattr(django.urls, "reverse", no_match)
+        _conf(settings, {"secret_path": SECRET, "public_index": False}, ROBOTS_SITEMAP_URLS=["/sitemap.xml"])
+        assert _ids(check_robots_public_index()) == ["seo_suite.W038"]
+
+
+def test_w037_survives_a_failing_line_check(hide, monkeypatch, caplog):
+    def boom(*args, **kwargs):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(hidden, "hidden_sitemap_lines", boom)
+    with caplog.at_level(logging.ERROR, logger="seo_suite"):
+        assert check_hidden_sitemap_lines() == []
+    assert "W037" in caplog.text
+
 
 def test_config_is_read_from_settings(hide):
     assert hidden_sitemaps().prefix == SECRET
