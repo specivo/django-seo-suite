@@ -34,6 +34,8 @@ SIZES: dict[str, tuple[int, int]] = {
     "check_pages": (100_000, 1_000_000),
     # JSON-LD validation: blocks validated (all eight free profiles, 5 % broken).
     "jsonld_blocks": (100_000, 1_000_000),
+    # Link checker: pages rendered in-process, ten links each (1,000,000 links at the large size).
+    "link_pages": (10_000, 100_000),
 }
 
 # The batch size every bulk write of the package uses (SQLite parameter limit,

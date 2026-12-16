@@ -8,6 +8,8 @@
     manage.py seo_check --format jsonl --output findings.jsonl
     manage.py seo_check --state check.sqlite3 --max-seconds 240 --format jsonl --output findings.jsonl  # cron
     manage.py seo_check --base-url https://www.example.com --urls-file urls.txt   # over HTTP
+    manage.py seo_check --links                          # also broken and redirected links (internal)
+    manage.py seo_check --links --external               # and external links (SSRF-guarded, polite)
     manage.py seo_check --list-rules
 
 Read-only: in-process requests are rolled back; resolving runs under a guard that refuses
@@ -35,6 +37,9 @@ from ...checking.workfile import NotACheckWorkFile
 from ...conf import get_settings
 from .seo_snapshot import default_host
 
+#: Upper bound of ``--external-workers`` (each worker has one request, and its watchdog, in flight).
+MAX_EXTERNAL_WORKERS = 32
+
 
 def _usage(message: str) -> CommandError:
     return CommandError(message, returncode=2)
@@ -57,7 +62,9 @@ class Command(AdoptionCommand):
         how.add_argument("--language", help="resolve: language code (default: from the path).")
         how.add_argument("--rate", type=positive_float, default=2.0, help="http: requests per second (2).")
         how.add_argument("--concurrency", type=positive_int, default=1, help="http: parallel requests (1).")
-        how.add_argument("--timeout", type=positive_float, default=10.0, help="http: seconds per request (10).")
+        how.add_argument(
+            "--timeout", type=positive_float, default=10.0, help="http and --external: seconds per request (10)."
+        )
         how.add_argument("--use-env-proxy", action="store_true", help="http: use HTTP(S)_PROXY (ignored by default).")
         urls = parser.add_argument_group("which URLs")
         urls.add_argument(
@@ -72,6 +79,23 @@ class Command(AdoptionCommand):
         urls.add_argument("--show-hidden", action="store_true", help="Also hidden sitemap sections, and their paths.")
         urls.add_argument("--sample", type=positive_int, metavar="N", help="Check a stable sample of N URLs.")
         urls.add_argument("--sample-per-pattern", type=positive_int, metavar="N", help="Check N URLs per pattern.")
+        links = parser.add_argument_group("links (opt-in)")
+        links.add_argument("--links", action="store_true", help="Also check every page's links (links.* rules).")
+        links.add_argument(
+            "--external", action="store_true",
+            help="With --links: also check external links (off by default; private addresses are refused).",
+        )  # fmt: skip
+        links.add_argument(
+            "--media", action="store_true",
+            help="With --links: check MEDIA_URL files (render mode; http mode requests them anyway).",
+        )  # fmt: skip
+        links.add_argument(
+            "--external-workers", type=positive_int, default=4, help="--external: parallel hosts (4, at most 32)."
+        )
+        links.add_argument(
+            "--external-delay", type=positive_float, default=1.0,
+            help="--external: seconds between two requests to one host (1; a larger Crawl-delay wins, up to 10).",
+        )  # fmt: skip
         rules = parser.add_argument_group("rules and output")
         rules.add_argument("--select", action="append", default=[], metavar="RULE", help="Only these rules/prefixes.")
         rules.add_argument("--ignore", action="append", default=[], metavar="RULE", help="Not these rules/prefixes.")
@@ -126,8 +150,17 @@ class Command(AdoptionCommand):
                 raise _usage(f"--urls-file {path}: no such file.")
         if options["restart"] and not options["state"]:
             raise _usage("--restart needs --state.")
+        self._validate_links(options)
         if options["state"] and "-" in options["urls_file"]:
             raise _usage("--urls-file - (stdin) cannot be resumed; use a file with --state.")
+
+    def _validate_links(self, options) -> None:
+        if (options["external"] or options["media"]) and not options["links"]:
+            raise _usage("--external and --media need --links.")
+        if options["external_workers"] > MAX_EXTERNAL_WORKERS:
+            raise _usage(f"--external-workers is at most {MAX_EXTERNAL_WORKERS}.")
+        if options["links"] and options["mode"] == "resolve":
+            raise _usage("--links needs rendered pages: use --mode render (default) or http.")
 
     def _options(self, options) -> CheckOptions:
         self._validate(options)
@@ -146,7 +179,9 @@ class Command(AdoptionCommand):
             state=Path(options["state"]) if options["state"] else None, restart=options["restart"],
             max_examples=options["max_examples"], site_id=options["site_id"], language=options["language"],
             show_hidden=options["show_hidden"], sample=options["sample"],
-            sample_per_pattern=options["sample_per_pattern"],
+            sample_per_pattern=options["sample_per_pattern"], enable=["links"] if options["links"] else [],
+            external=options["external"], media=options["media"], external_workers=options["external_workers"],
+            external_delay=options["external_delay"],
         )  # fmt: skip
 
     # -- run ---------------------------------------------------------------------------------------
