@@ -375,3 +375,86 @@ def test_cancel_waits_for_a_running_slice(editor_client):
     RedirectImport.objects.filter(pk=job.pk).update(slice_until=timezone.now() + admin_transfer.SLICE_LEASE)
     editor_client.post(f"{ADMIN}import/{job.token}/cancel/")
     assert RedirectImport.objects.filter(pk=job.pk).exists()
+
+
+# --- storage of uploads (REDIRECTS_IMPORT_STORAGE) -----------------------------------------------
+
+
+@pytest.fixture
+def private_storage(settings, tmp_path):
+    from django.conf import settings as django_settings
+
+    folder = tmp_path / "private"
+    storages = {
+        **django_settings.STORAGES,
+        "private_imports": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": folder}},
+    }
+    settings.STORAGES = storages
+    settings.SEO_SUITE = {**django_settings.SEO_SUITE, "REDIRECTS_IMPORT_STORAGE": "private_imports"}
+    return folder / imports.UPLOAD_DIR
+
+
+def _files(folder):
+    return sorted(path.name for path in folder.iterdir()) if folder.exists() else []
+
+
+class TestUploadStorage:
+    def test_default_is_django_default_storage(self):
+        from django.core.files.storage import default_storage
+
+        assert imports.upload_storage() is default_storage
+
+    def test_alias_keeps_uploads_out_of_the_default_storage(self, editor_client, private_storage):
+        rows = [[f"/p{i}", "/t", "301"] for i in range(600)]
+        with mock.patch.object(admin_transfer, "SLICE_SECONDS", 0):
+            upload(editor_client, csv_upload(rows))
+            job = RedirectImport.objects.get()
+            assert _files(private_storage) == [f"{job.token}.upload"]
+            assert stored_files() == []  # nothing under MEDIA_ROOT
+            editor_client.post(f"{ADMIN}import/{job.token}/")  # the next slice reads it back
+        job.refresh_from_db()
+        assert job.finished and Redirect.objects.count() == 600
+        assert _files(private_storage) == []
+
+    def test_orphans_are_removed_from_the_alias(self, private_storage):
+        from django.core.files.base import ContentFile
+
+        name = imports.upload_storage().save(f"{imports.UPLOAD_DIR}/orphan.upload", ContentFile(b"x"))
+        with mock.patch.object(imports, "ORPHAN_GRACE", imports.ORPHAN_GRACE * 0):
+            assert imports.remove_orphan_files() == 1
+        assert not imports.upload_storage().exists(name)
+
+    def test_unknown_alias_is_a_form_error_not_a_500(self, editor_client, settings, caplog):
+        from django.conf import settings as django_settings
+
+        settings.SEO_SUITE = {**django_settings.SEO_SUITE, "REDIRECTS_IMPORT_STORAGE": "missing"}
+        response = upload(editor_client, csv_upload([["/a", "/b", "301"]]))
+        assert response.status_code == 200
+        assert b"could not be stored" in response.content
+        assert not RedirectImport.objects.exists() and not Redirect.objects.exists()
+        assert "could not store an uploaded redirect import" in caplog.text
+
+
+class TestE023:
+    def _check(self, settings, value):
+        from django.conf import settings as django_settings
+
+        from seo_suite.contrib.redirects.checks import check_import_storage
+
+        settings.SEO_SUITE = {**django_settings.SEO_SUITE, "REDIRECTS_IMPORT_STORAGE": value}
+        return [message.id for message in check_import_storage()]
+
+    def test_default(self, settings):
+        assert self._check(settings, None) == []
+
+    def test_known_alias(self, settings):
+        assert self._check(settings, "default") == []
+
+    @pytest.mark.parametrize("value", ["missing", "", 3, ["default"]])
+    def test_unknown_alias(self, settings, value):
+        assert self._check(settings, value) == ["seo_suite.E023"]
+
+    def test_registered(self):
+        from seo_suite.contrib.redirects.checks import ALL_CHECKS, check_import_storage
+
+        assert check_import_storage in ALL_CHECKS
