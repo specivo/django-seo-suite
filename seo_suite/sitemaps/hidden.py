@@ -471,3 +471,67 @@ def reveals_hidden(text: str, config: HiddenSitemaps | None = None, *, anywhere:
         return False
     pattern = re.compile("|".join(patterns), re.IGNORECASE)
     return any(pattern.search(form) for form in decoded_forms(text))
+
+
+# --- robots.txt: lines that name a hidden sitemap are never served ---------------------------------
+
+#: A robots.txt line, with its own line ending (CR, LF or CRLF; RFC 9309), so joining them gives the text back.
+_ROBOTS_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
+#: Where a record's key ends: the colon, or whitespace for parsers that accept ``Sitemap <url>``.
+_KEY_END_RE = re.compile(r"[:\s]")
+
+
+def robots_lines(text: str) -> list[str]:
+    """The lines of a robots.txt, each with its own line ending; ``"".join()`` gives ``text`` back."""
+    return _ROBOTS_LINE_RE.findall(text)
+
+
+def sitemap_record_value(line: str) -> str | None:
+    """The value of a ``Sitemap`` record as lenient parsers read it, or ``None`` for any other line.
+
+    Leading whitespace (any kind, a BOM too) is ignored, and any key that starts
+    with ``sitemap`` or ``site-map``, in any case, counts: Google's parser matches
+    the key by prefix. The value ends at a ``#`` comment or whitespace.
+    """
+    stripped = line.lstrip().lstrip("\ufeff").lstrip()
+    match = _KEY_END_RE.search(stripped)
+    if match is None or not stripped[: match.start()].lower().startswith(("sitemap", "site-map")):
+        return None
+    rest = stripped[match.start() :].lstrip()
+    rest = rest[1:] if rest.startswith(":") else rest
+    return (rest.strip().split("#", 1)[0].split() or [""])[0]
+
+
+def _names_hidden(line: str, config: HiddenSitemaps) -> bool:
+    return reveals_hidden(line.rstrip("\r\n"), config)
+
+
+def hidden_sitemap_lines(text: str, config: HiddenSitemaps | None = None) -> list[str]:
+    """The lines of a robots.txt ``text`` that name a hidden sitemap, whatever their key (:func:`reveals_hidden`)."""
+    config = hidden_sitemaps() if config is None else config
+    if not config.configured or not isinstance(text, str):
+        return []
+    return [line for line in robots_lines(text) if _names_hidden(line, config)]
+
+
+def strip_hidden_sitemap_lines(text: str, config: HiddenSitemaps | None = None) -> str:
+    """``text`` (a robots.txt) without the lines that name a hidden sitemap.
+
+    Any line counts, whatever its key: ``Sitemap:``, ``Allow``/``Disallow``,
+    comments and unknown keys alike, because lenient parsers and people read
+    them all. Every other byte is kept, so the text comes back unchanged (the
+    same object) when nothing is hidden or no line names a hidden path. If the
+    check itself fails, the hidden paths cannot be known: every ``Sitemap``
+    record is dropped (fail closed) and the error logged, while other lines,
+    which may still name a hidden path, are kept.
+    """
+    try:
+        config = hidden_sitemaps() if config is None else config
+        if not config.configured or not isinstance(text, str):
+            return text
+        lines = robots_lines(text)
+        kept = [line for line in lines if not _names_hidden(line, config)]
+    except Exception:  # noqa: BLE001 - robots.txt is still served, without any Sitemap record
+        logger.exception("seo_suite: could not check robots.txt for hidden sitemaps; its Sitemap lines are left out")
+        return "".join(line for line in robots_lines(text) if sitemap_record_value(line) is None)
+    return text if len(kept) == len(lines) else "".join(kept)

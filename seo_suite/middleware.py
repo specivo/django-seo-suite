@@ -19,7 +19,7 @@ Per response, the first step that applies wins:
    becomes ``noindex, nofollow, noarchive``). An app value scoped to one crawler
    (``googlebot: ...``) is replaced by the guard value.
 2. **A header the application set** (in the view, with
-   :func:`seo_suite.decorators.robots_tag`, or in another middleware) is left alone.
+   :func:`seo_suite.decorators.x_robots_tag`, or in another middleware) is left alone.
 3. **Status not 2xx**: nothing is added (crawlers ignore the header on redirects,
    and error pages need none).
 4. **The first matching entry of** ``ROBOTS_HEADER_RULES``: a regex searched in

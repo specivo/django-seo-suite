@@ -17,7 +17,7 @@ from seo_suite import checks as seo_checks
 from seo_suite import extension
 from seo_suite import robots_header as rh
 from seo_suite.context import _CACHE_ATTR
-from seo_suite.decorators import robots_tag, set_robots_header
+from seo_suite.decorators import set_robots_header, x_robots_tag
 from seo_suite.guard import GUARD_ROBOTS
 from seo_suite.metadata import SeoMetadata
 from seo_suite.middleware import RobotsTagMiddleware
@@ -50,7 +50,7 @@ async def async_file(request):
     return HttpResponse(b"%PDF-1.4", content_type="application/pdf")
 
 
-@robots_tag("noindex, noimageindex")
+@x_robots_tag("noindex, noimageindex")
 async def async_decorated(request):
     return HttpResponse("x")
 
@@ -227,7 +227,7 @@ class TestSteps:
         assert response[H] == GUARD_ROBOTS
 
     def test_guard_combines_with_a_decorator_value(self):
-        view = robots_tag("noarchive")(lambda request: HttpResponse("x"))
+        view = x_robots_tag("noarchive")(lambda request: HttpResponse("x"))
         with override_settings(SEO_SUITE={"INDEXING_GUARD": True}):
             response = RobotsTagMiddleware(view)(rf.get("/"))
         assert response[H] == "noindex, nofollow, noarchive"
@@ -509,15 +509,15 @@ class TestRules:
 
 class TestDecorator:
     def test_sets_the_header_without_the_middleware(self):
-        view = robots_tag("noindex, nofollow")(lambda request: HttpResponse("x"))
+        view = x_robots_tag("noindex, nofollow")(lambda request: HttpResponse("x"))
         assert view(rf.get("/"))[H] == "noindex, nofollow"
 
     def test_accepts_directives_and_dicts(self):
-        assert robots_tag(RobotsDirectives(index=False))(lambda r: HttpResponse())(rf.get("/"))[H] == "noindex"
-        assert robots_tag({"noimageindex": True})(lambda r: HttpResponse())(rf.get("/"))[H] == "noimageindex"
+        assert x_robots_tag(RobotsDirectives(index=False))(lambda r: HttpResponse())(rf.get("/"))[H] == "noindex"
+        assert x_robots_tag({"noimageindex": True})(lambda r: HttpResponse())(rf.get("/"))[H] == "noimageindex"
 
     def test_async_view(self):
-        @robots_tag("noindex")
+        @x_robots_tag("noindex")
         async def view(request):
             return HttpResponse("x")
 
@@ -531,27 +531,27 @@ class TestDecorator:
             def get(self, request):
                 return HttpResponse("x")
 
-        assert robots_tag("noindex")(Report.as_view())(rf.get("/"))[H] == "noindex"
+        assert x_robots_tag("noindex")(Report.as_view())(rf.get("/"))[H] == "noindex"
 
     def test_keeps_wrapped_name(self):
         def invoice(request):
             return HttpResponse()
 
-        assert robots_tag("noindex")(invoice).__name__ == "invoice"
+        assert x_robots_tag("noindex")(invoice).__name__ == "invoice"
 
     @pytest.mark.parametrize("value", ["", "noindex\r\nSet-Cookie: x", "max-snippet:abc", "googlé: noindex"])
     def test_invalid_literal_fails_when_decorating(self, value):
         with pytest.raises(ValueError):
-            robots_tag(value)
+            x_robots_tag(value)
 
     def test_wrong_type_fails_when_decorating(self):
         with pytest.raises(TypeError):
-            robots_tag(5)
+            x_robots_tag(5)
 
     def test_without_parentheses_explains(self):
-        with pytest.raises(TypeError, match="robots_tag\\('noindex'\\)"):
+        with pytest.raises(TypeError, match="x_robots_tag\\('noindex'\\)"):
 
-            @robots_tag
+            @x_robots_tag
             def view(request):
                 return HttpResponse()
 
@@ -560,12 +560,12 @@ class TestDecorator:
             async def get(self, request):
                 return HttpResponse("x")
 
-        assert asyncio.run(robots_tag("noindex")(AsyncReport.as_view())(rf.get("/")))[H] == "noindex"
+        assert asyncio.run(x_robots_tag("noindex")(AsyncReport.as_view())(rf.get("/")))[H] == "noindex"
 
     def test_method_decorator_on_async_dispatch(self):
         from django.utils.decorators import method_decorator
 
-        @method_decorator(robots_tag("noindex"), name="dispatch")
+        @method_decorator(x_robots_tag("noindex"), name="dispatch")
         class AsyncReport(View):
             async def get(self, request):
                 return HttpResponse("x")
@@ -575,7 +575,7 @@ class TestDecorator:
     def test_method_decorator_on_sync_dispatch(self):
         from django.utils.decorators import method_decorator
 
-        @method_decorator(robots_tag("noindex"), name="dispatch")
+        @method_decorator(x_robots_tag("noindex"), name="dispatch")
         class Report(View):
             def get(self, request):
                 return HttpResponse("x")
@@ -583,7 +583,7 @@ class TestDecorator:
         assert Report.as_view()(rf.get("/"))[H] == "noindex"
 
     def test_non_2xx_responses_are_tagged_too(self):
-        view = robots_tag("noindex")(lambda request: HttpResponse(status=404))
+        view = x_robots_tag("noindex")(lambda request: HttpResponse(status=404))
         assert view(rf.get("/"))[H] == "noindex"
 
     def test_header_set_inside_the_view_is_kept(self):
@@ -592,7 +592,7 @@ class TestDecorator:
             response[H] = "noarchive"
             return response
 
-        assert robots_tag("noindex")(view)(rf.get("/"))[H] == "noarchive"
+        assert x_robots_tag("noindex")(view)(rf.get("/"))[H] == "noarchive"
 
     def test_set_robots_header(self):
         response = HttpResponse()
@@ -607,9 +607,16 @@ class TestDecorator:
         assert H not in response
 
     def test_public_names_are_exported(self):
-        assert extension.robots_tag is robots_tag
+        assert extension.x_robots_tag is x_robots_tag
         assert extension.set_robots_header is set_robots_header
-        assert {"robots_tag", "set_robots_header"} <= set(extension.__all__)
+        assert {"x_robots_tag", "set_robots_header"} <= set(extension.__all__)
+
+    def test_old_decorator_name_is_gone(self):
+        from seo_suite import decorators
+
+        assert not hasattr(decorators, "robots_tag")
+        assert not hasattr(extension, "robots_tag")
+        assert "robots_tag" not in extension.__all__
 
 
 # ---- system checks -------------------------------------------------------------------

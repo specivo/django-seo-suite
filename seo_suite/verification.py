@@ -65,8 +65,8 @@ OTHER = "other"
 #: Unicode would let ``ſ`` or ``ı`` stand in for ``s`` and ``i``).
 NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 
-#: Token values (whole string): letters, digits and ``_ . : = + / -``, at most 128 characters.
-VALUE_PATTERN = re.compile(r"[A-Za-z0-9_.:=+/-]{1,128}")
+#: Token values (whole string): letters, digits and ``_ . : = + / -``, at most 256 characters.
+VALUE_PATTERN = re.compile(r"[A-Za-z0-9_.:=+/-]{1,256}")
 
 #: Standard meta names ``other`` may never use: they change how the page is indexed,
 #: displayed, shared or scripted. Compared lower-cased.
@@ -185,7 +185,7 @@ class _Parsed:
                 self.tags.append((name, value))
         else:
             self.problems.append(
-                f"{where}: value {value!r} must be 1-128 characters: letters, digits and '_ . : = + / -'"
+                f"{where}: value {value!r} must be 1-256 characters: letters, digits and '_ . : = + / -'"
             )
 
 

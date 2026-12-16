@@ -27,6 +27,7 @@ def _register_purge_target() -> None:
     from seo_suite.maintenance import PurgeTarget, purge_registry
 
     from .models import NotFoundPath
+    from .notfound import evictable
 
     purge_registry.register(
         PurgeTarget(
@@ -36,6 +37,7 @@ def _register_purge_target() -> None:
             retention="NOT_FOUND_LOG_RETENTION_DAYS",
             row_cap="NOT_FOUND_LOG_MAX_ROWS",
             description="the 404 log (seo_suite.contrib.redirects)",
+            evictable=evictable,
         )
     )
 

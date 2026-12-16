@@ -203,7 +203,7 @@ class TestRendering:
 class TestValues:
     @pytest.mark.parametrize(
         "value",
-        ['abc"def', "abc<script>", "a b", "abc\n", "", "x" * 129, '<meta name="google-site-verification" content="x">'],
+        ['abc"def', "abc<script>", "a b", "abc\n", "", "x" * 257, '<meta name="google-site-verification" content="x">'],
     )
     def test_bad_value_is_skipped_with_one_log_record(self, value, caplog):
         conf = _conf({None: {"google": [value, "good"]}})
@@ -216,7 +216,7 @@ class TestValues:
         assert "<script>" not in first
 
     def test_longest_value_and_all_allowed_characters(self):
-        long_value = "a" * 128
+        long_value = "a" * 256
         mixed = "Az09_.:=+/-"
         with override_settings(SEO_SUITE=_conf({None: {"google": [long_value, mixed]}})):
             out = render(GRANULAR)
@@ -325,6 +325,12 @@ class TestCheck:
 
     def test_default_has_no_message(self):
         assert seo_checks.check_verification() == []
+
+    def test_token_length_cap_is_256(self):
+        assert _e034({None: {"google": "a" * 256}}) == []
+        messages = _e034({None: {"google": "a" * 257}})
+        assert len(messages) == 1
+        assert "must be 1-256 characters" in messages[0].msg
 
     @pytest.mark.parametrize(
         "setting, fragment",

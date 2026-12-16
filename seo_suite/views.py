@@ -7,7 +7,7 @@ from django.views import View
 
 from .cache import robots_body
 from .guard import GUARD_ROBOTS_TXT, guard_robots_txt
-from .models import RobotsTxt, compose, fallback_body, sitemap_lines
+from .models import RobotsTxt, compose, fallback_body, sitemap_lines, without_hidden_sitemaps
 from .sites import get_current_site_id
 
 
@@ -21,6 +21,10 @@ class RobotsTxtView(View):
 
     While the indexing guard is active the view serves ``Disallow: /`` with no
     ``Sitemap:`` lines. That path reads neither the database nor the body cache.
+
+    A line that names a hidden sitemap (``SITEMAP_HIDDEN``), a ``Sitemap:`` line,
+    a rule or a comment alike, is never served, whichever version or cached body
+    it comes from.
     """
 
     def get(self, request, *args, **kwargs):
@@ -30,7 +34,8 @@ class RobotsTxtView(View):
         site_id = get_current_site_id(request)
 
         body = robots_body(site_id, lambda: _render_body(site_id))
-        return HttpResponse(compose(body, sitemap_lines(request)), content_type="text/plain")
+        text = without_hidden_sitemaps(compose(body, sitemap_lines(request)))
+        return HttpResponse(text, content_type="text/plain")
 
 
 def _render_body(site_id) -> str:

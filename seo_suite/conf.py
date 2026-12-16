@@ -68,6 +68,7 @@ DEFAULTS: dict[str, Any] = {
     # --- redirects (seo_suite.contrib.redirects) ---
     "REDIRECTS_REGEX": False,  # try enabled regex rules after exact rules; off: regex rows are ignored
     "REDIRECTS_TRACK_HITS": False,  # approximate hit counts, at most one write per rule per process a minute
+    "REDIRECTS_IMPORT_STORAGE": None,  # STORAGES alias for uploaded import files; None: default_storage
     # --- site-verification meta tags (see seo_suite/verification.py) ---
     "VERIFICATION": {},  # {site_id | None: {"google": "token" | [...], ..., "other": [(name, value)]}}
     # --- purging tables that grow (seo_purge, maintenance.delete_in_batches) ---

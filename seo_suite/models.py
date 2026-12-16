@@ -192,8 +192,8 @@ class RobotsTxt(SiteScopeMixin, models.Model):
         return fallback_body()
 
     def render(self, request=None) -> str:
-        """The served body: content (or fallback) plus any ``Sitemap:`` lines."""
-        return compose(self.render_body(), sitemap_lines(request))
+        """The served body: content (or fallback) plus any ``Sitemap:`` lines, lines naming hidden sitemaps left out."""
+        return without_hidden_sitemaps(compose(self.render_body(), sitemap_lines(request)))
 
 
 def _normalise(body: str) -> str:
@@ -225,6 +225,20 @@ def sitemap_lines(request=None) -> list[str]:
 def compose(body: str, lines: list[str]) -> str:
     """Join a body (as returned by :meth:`RobotsTxt.render_body`) and extra lines."""
     return body + "".join(f"{line}\n" for line in lines)
+
+
+def without_hidden_sitemaps(text: str) -> str:
+    """``text`` without the lines that name a hidden sitemap (``SITEMAP_HIDDEN``), whatever their key.
+
+    Applied to what is served, so it covers every version (also those saved
+    before hidden sitemaps were configured) and cached bodies. Without
+    ``SITEMAP_HIDDEN`` the text is returned as it is, byte for byte.
+    """
+    if not get_settings().get("SITEMAP_HIDDEN"):
+        return text
+    from .sitemaps.hidden import strip_hidden_sitemap_lines
+
+    return strip_hidden_sitemap_lines(text)
 
 
 def invalidate_robots_cache(site_id, using=None) -> None:

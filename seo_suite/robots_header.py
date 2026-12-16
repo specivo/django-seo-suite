@@ -13,7 +13,7 @@ selects the crawler, so parsing it into :class:`RobotsDirectives` (which has no
 per-crawler directives) would change its meaning.
 
 Nothing in this module is public; the public names are
-``seo_suite.decorators.robots_tag``, ``seo_suite.decorators.set_robots_header``
+``seo_suite.decorators.x_robots_tag``, ``seo_suite.decorators.set_robots_header``
 and the two settings.
 """
 

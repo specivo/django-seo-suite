@@ -292,3 +292,107 @@ def test_in_request_prune_of_500_rows(perf_db, log_rows, perf_dataset, perf_repo
     perf_report.add("404 log: in-request prune", f"{deleted} rows in {took * 1000:.0f} ms", "<= 100 ms")
     assert deleted == notfound.PRUNE_ROWS
     assert took < 0.5
+
+
+# --- eviction when the log is full (single-hit paths unseen for 7 days) ------------------------------
+
+EVICTABLE_SHARE = 3  # one row in three has one hit and was last seen 8-180 days ago
+
+
+def eviction_row(i: int, rng: random.Random) -> NotFoundPath:
+    path = f"/evict-{rng.randrange(50)}/missing-{i}"
+    if i % EVICTABLE_SHARE == 0:
+        hits, last_seen = 1, NOW - timedelta(days=8, seconds=rng.randrange(170 * 24 * 3600))
+    else:
+        hits, last_seen = rng.randrange(1, 1000), NOW - timedelta(seconds=rng.randrange(180 * 24 * 3600))
+        hits = hits if last_seen > NOW - timedelta(days=7) else max(hits, 2)
+    return NotFoundPath(
+        path_key=notfound.path_key(None, path),
+        path=path,
+        hits=hits,
+        first_seen=last_seen - timedelta(days=rng.randrange(30)),
+        last_seen=last_seen,
+    )
+
+
+@pytest.fixture
+def full_log(perf_db, perf_dataset):
+    from django.conf import settings
+
+    perf_dataset.invalidate(NotFoundPath)
+    rows = perf_dataset(NotFoundPath, "notfound", eviction_row, seed=11)
+    with override_settings(
+        SEO_SUITE={
+            **settings.SEO_SUITE,
+            "NOT_FOUND_LOG": True,
+            "NOT_FOUND_LOG_RETENTION_DAYS": 0,
+            "NOT_FOUND_LOG_MAX_ROWS": rows,
+        }
+    ):
+        notfound.reset()
+        yield rows
+    notfound.reset()
+    perf_dataset.invalidate(NotFoundPath)
+
+
+def test_in_request_eviction_at_the_cap(full_log, perf_report, monkeypatch):
+    """One in-request prune of a full log: bounded by EVICT_SECONDS, every batch committed on its own."""
+    from seo_suite import maintenance
+
+    batches = []
+    real = maintenance._KeyWindowWalk.run_batch
+
+    def timed(self, start, end):
+        began = time.perf_counter()
+        count = real(self, start, end)
+        batches.append(time.perf_counter() - began)
+        return count
+
+    monkeypatch.setattr(maintenance._KeyWindowWalk, "run_batch", timed)
+    began = time.perf_counter()
+    full = notfound.is_full("default")
+    full_check = time.perf_counter() - began
+    began = time.perf_counter()
+    deleted = notfound.prune("default")
+    took = time.perf_counter() - began
+    perf_report.add(
+        "404 log: cap read (is_full) on a full log",
+        f"{full_check * 1000:.0f} ms",
+        "<= 1 s at 1M",
+    )
+    perf_report.add(
+        "404 log: in-request eviction at the cap",
+        f"{deleted:,} rows in {took * 1000:.0f} ms, {len(batches)} batches, worst batch {max(batches) * 1000:.0f} ms",
+        f"<= {notfound.EVICT_SECONDS:g} s + one batch; batch <= 0.5 s",
+    )
+    assert full and deleted > 0
+    assert took < notfound.EVICT_SECONDS + 1.5
+    assert max(batches) < 2.0
+
+
+def test_purge_over_cap_evicts_while_the_site_logs(full_log, circuit_opens, monkeypatch, perf_report):
+    """seo_purge notfound --over-cap on a full log: evicts every single-hit row unseen for 7 days."""
+    monkeypatch.setattr(notfound, "THROTTLE_SECONDS", 0.0)
+    monkeypatch.setattr(notfound, "WRITES_PER_MINUTE", 10**7)
+    monkeypatch.setattr(notfound, "PRUNE_SECONDS", 10**9)  # no in-request prune during the run
+    notfound.reset()
+    evictable = notfound.evictable("default").count()
+    paths = list(NotFoundPath.objects.order_by("-pk").values_list("path", flat=True)[:1000])
+    out = io.StringIO()
+    began = time.perf_counter()
+    with ResponsivenessProbe() as probe, SiteLoop(paths) as loop:
+        call_command("seo_purge", "notfound", "--over-cap", stdout=out, stderr=io.StringIO())
+    elapsed = time.perf_counter() - began
+    left = notfound.evictable("default").count()
+    budget = _wait_budget(connections["default"])
+    perf_report.add(
+        f"404 log: seo_purge notfound --over-cap evicting {evictable:,} rows with 404 writes",
+        f"{elapsed:.1f} s; worst 404 write {max(loop.waits, default=0):.3f} s, probe {probe.result.worst:.3f} s, "
+        f"{left} left, {len(circuit_opens)} errors",
+        f"worst wait <= {budget:g} s",
+    )
+    assert "evicted" in out.getvalue()
+    assert left == 0
+    assert probe.result.errors == []
+    assert max(max(loop.waits, default=0), probe.result.worst) < 5.0
+    assert circuit_opens == []
