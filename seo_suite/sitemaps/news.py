@@ -203,6 +203,11 @@ class NewsSitemap(SeoSitemap):
     #: holds ``limit // languages`` items.
     limit = MAX_NEWS_URLS
 
+    #: Text fields of the model the preference ``NEWS_TITLE_FIELD`` may pick for ``<news:title>``
+    #: (``NEWS_TITLE_SOURCE = "field"``). Empty (default): no field can be published that way;
+    #: the admin only offers the fields listed here, so list only public text such as a headline.
+    news_title_fields: tuple[str, ...] = ()
+
     _seo_entry_collectors = (
         *SeoSitemap._seo_entry_collectors,
         # news entries (only on news sections)
@@ -233,8 +238,25 @@ class NewsSitemap(SeoSitemap):
     def news_title(self, item) -> str:
         """The article's title as it appears on the site, without author, publication or date.
 
-        Default: the resolved SEO ``title`` (without the site suffix), else ``str(item)``.
+        The preference ``NEWS_TITLE_SOURCE`` (admin page, else ``SEO_SUITE``) picks it:
+        ``"title"`` (default) the resolved SEO ``title`` without the site suffix,
+        ``"full_title"`` the title with the suffix, ``"str"`` ``str(item)``, ``"field"``
+        the text field named by ``NEWS_TITLE_FIELD``, only when it is listed in
+        :attr:`news_title_fields` (another name is logged once and never read). An
+        empty result falls back to the SEO title, then ``str(item)``. Override this
+        hook to decide per item; it wins over the preference.
         """
+        source = _title_source()
+        title = None
+        if source == "field":
+            title = _listed_field_title(self, item)
+        elif source == "str":
+            title = str(item)
+        elif source == "full_title":
+            metadata = self.seo_metadata(item)
+            title = getattr(metadata, "full_title", None) if metadata is not None else None
+        if isinstance(title, str) and title.strip():
+            return title
         metadata = self.seo_metadata(item)
         title = getattr(metadata, "title", None) if metadata is not None else None
         return title if isinstance(title, str) and title.strip() else str(item)
@@ -317,3 +339,85 @@ def _drop_unlisted_alternates(urls: list[dict]) -> None:
         if not any(alt["lang_code"] == default for alt in kept):
             kept = [alt for alt in kept if alt["lang_code"] != "x-default"]
         url["alternates"] = kept
+
+
+# -- the title source (admin preferences) ------------------------------------------------------------
+def _title_source() -> str:
+    from ..preferences import get
+
+    try:
+        return get("NEWS_TITLE_SOURCE")
+    except Exception:  # noqa: BLE001 - a broken preference must not break the sitemap
+        logger.exception("seo_suite: could not read NEWS_TITLE_SOURCE; using the SEO title")
+        return "title"
+
+
+def _title_field() -> str:
+    from ..preferences import get
+
+    try:
+        return get("NEWS_TITLE_FIELD")
+    except Exception:  # noqa: BLE001 - a broken preference must not break the sitemap
+        logger.exception("seo_suite: could not read NEWS_TITLE_FIELD; using the SEO title")
+        return ""
+
+
+def _allowed_fields(sitemap_class) -> frozenset[str]:
+    listed = getattr(sitemap_class, "news_title_fields", ()) or ()
+    if isinstance(listed, str):
+        listed = (listed,)
+    return frozenset(name for name in listed if isinstance(name, str) and name and not name.startswith("_"))
+
+
+def allowed_news_title_fields() -> list[str]:
+    """Every name listed in ``news_title_fields`` of :class:`NewsSitemap` and its subclasses (sorted)."""
+    names: set[str] = set()
+    pending = [NewsSitemap]
+    while pending:
+        cls = pending.pop()
+        names |= _allowed_fields(cls)
+        pending.extend(cls.__subclasses__())
+    return sorted(names)
+
+
+_refused_logged: set = set()
+
+
+def _listed_field_title(sitemap, item):
+    """The title from ``NEWS_TITLE_FIELD`` when this sitemap lists that field; else ``None``."""
+    name = _title_field()
+    if not name:
+        return None
+    if name not in _allowed_fields(type(sitemap)):
+        marker = (type(sitemap).__qualname__, name)
+        if marker not in _refused_logged:
+            _refused_logged.add(marker)
+            logger.warning(
+                "seo_suite: NEWS_TITLE_FIELD %r is not in news_title_fields of %s; the SEO title is used",
+                name,
+                type(sitemap).__qualname__,
+            )
+        return None
+    return _field_title(item, name)
+
+
+def _field_title(item, name: str):
+    """The value of the text field ``name`` of the model instance ``item``, when it is a non-empty string.
+
+    Only a concrete ``CharField`` or ``TextField`` (subclasses included) is read, through
+    ``value_from_object``: no property, method, relation or class attribute is reached, so
+    the preference cannot run code or follow a relation on a public URL.
+    """
+    if not name or name.startswith("_"):
+        return None
+    meta = getattr(item, "_meta", None)
+    if meta is None:
+        return None
+    try:
+        field = meta.get_field(name)
+    except FieldDoesNotExist:
+        return None
+    if not isinstance(field, (models.CharField, models.TextField)) or not field.concrete:
+        return None
+    value = field.value_from_object(item)
+    return value if isinstance(value, str) else None

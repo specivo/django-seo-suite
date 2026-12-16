@@ -2,7 +2,8 @@
 
 One batch (:func:`send_batch`):
 
-1. Read up to :data:`BATCH_ROWS` due, unclaimed keys in key order; claim them with
+1. Read up to the batch size (preference ``INDEXNOW_BATCH_SIZE``, at most
+   :data:`BATCH_ROWS`) due, unclaimed keys in key order; claim them with
    one ``UPDATE`` over that key range (the same filter again), then read the rows
    back by the claim token. Two runs at once claim disjoint rows; a crashed run's
    claims expire after :data:`CLAIM_SECONDS`. No ``select_for_update``.
@@ -10,7 +11,9 @@ One batch (:func:`send_batch`):
    drafts and noindex items give none); URL rows as stored. Every URL must be on
    an own host, outside the hidden folder, inside the key's folder, and its host
    not under the indexing guard; the rest are dropped.
-3. One POST per host and 10,000 URLs. 200/202: rows deleted. 400/422: logged,
+3. One POST per host and batch size (at most 10,000 URLs), ``INDEXNOW_REQUEST_PAUSE``
+   seconds apart; after ``INDEXNOW_MAX_REQUESTS`` POSTs (0: no limit) the run stops
+   with work left (``REQUEST_LIMIT``, exit 2). 200/202: rows deleted. 400/422: logged,
    rows deleted. 403 (key not valid): logged, claims released, run stops. 429, 5xx,
    a redirect, a timeout or no answer: ``attempts + 1``, retry after
    ``Retry-After`` (at least 10 minutes for 429) or ``2 ** attempts`` minutes (at
@@ -59,13 +62,14 @@ from seo_suite.indexnow.building import (
 )
 from seo_suite.indexnow.client import MAX_URLS_PER_REQUEST, post_urls
 from seo_suite.indexnow.config import IndexNowConfig, indexnow_config
+from seo_suite.indexnow.tuning import Pacer, tuning
 
 from .models import PendingUrl
 
 logger = logging.getLogger("seo_suite")
 
-#: Rows claimed and sent per batch.
-BATCH_ROWS = 10_000
+#: Most rows claimed per batch (the batch size preference is at most this).
+BATCH_ROWS = MAX_URLS_PER_REQUEST
 #: Seconds a claim holds; a run killed mid-batch frees its rows after this.
 CLAIM_SECONDS = 300
 #: Failed attempts after which a row is dropped.
@@ -86,6 +90,7 @@ class Outcome(enum.Enum):
     KEY_REJECTED = "key_rejected"
     NOT_CONFIGURED = "not_configured"
     OUT_OF_TIME = "out_of_time"
+    REQUEST_LIMIT = "request_limit"
 
 
 @dataclass
@@ -104,6 +109,8 @@ class SendReport:
     retry_at: datetime | None = None
     work_left: bool = False
     dry_run: bool = False
+    #: The run's request count and pause (shared by the batches of one ``send()``).
+    pacer: Pacer | None = dataclasses.field(default=None, repr=False, compare=False)
 
     @property
     def exit_code(self) -> int:
@@ -183,13 +190,13 @@ class _Batch:
             if row_pk is not None:
                 urls.setdefault(row_pk, []).append(url)
 
-    def requests(self):
-        """``(host, urls, row pks)`` per POST, 10,000 URLs at most, each URL once."""
+    def requests(self, batch_size: int = MAX_URLS_PER_REQUEST):
+        """``(host, urls, row pks)`` per POST, ``batch_size`` URLs at most, each URL once."""
         for host, pairs in self.by_host.items():
             unique: dict[str, set[int]] = {}
             for url, pk in pairs:
                 unique.setdefault(url, set()).add(pk)
-            for urls in chunks(list(unique), MAX_URLS_PER_REQUEST):
+            for urls in chunks(list(unique), max(1, min(batch_size, MAX_URLS_PER_REQUEST))):
                 yield host, urls, set().union(*(unique[url] for url in urls))
 
 
@@ -217,22 +224,40 @@ class _Results:
     status: int | None = None
 
 
-def _post_all(batch: _Batch, report: SendReport, *, opener, claim_ends: float | None = None) -> _Results:
+_STOPPED = (Outcome.BACKED_OFF, Outcome.KEY_REJECTED, Outcome.OUT_OF_TIME, Outcome.REQUEST_LIMIT)
+
+
+def _may_post(batch: _Batch, report: SendReport, pacer: Pacer, claim_ends: float | None) -> bool:
+    """Wait the pause, then say whether the next POST may start (else set the outcome)."""
+    if report.outcome in _STOPPED:
+        return False
+    if pacer.exhausted:
+        report.outcome = Outcome.REQUEST_LIMIT
+        report.work_left = True
+        return False
+    latest = None if claim_ends is None else claim_ends - batch.config.timeout - CLAIM_MARGIN
+    if not pacer.before_request(deadline=latest) or (latest is not None and time.monotonic() > latest):
+        report.outcome = Outcome.OUT_OF_TIME
+        report.work_left = True
+        logger.warning("seo_suite: IndexNow batch took too long; the rest is left for the next run")
+        return False
+    return True
+
+
+def _post_all(
+    batch: _Batch, report: SendReport, *, opener, claim_ends: float | None = None, pacer: Pacer | None = None
+) -> _Results:
     """POST every request of ``batch``; ``claim_ends`` (monotonic) stops it before the claim runs out."""
+    pacer = pacer if pacer is not None else Pacer(tuning())
     results = _Results(done=set(batch.empty), failed=set(batch.failed), untouched=set())
-    for host, urls, pks in batch.requests():
-        if report.outcome in (Outcome.BACKED_OFF, Outcome.KEY_REJECTED, Outcome.OUT_OF_TIME):
+    for host, urls, pks in batch.requests(pacer.settings.batch_size):
+        if not _may_post(batch, report, pacer, claim_ends):
             results.untouched |= pks
-            continue
-        if claim_ends is not None and time.monotonic() + batch.config.timeout + CLAIM_MARGIN > claim_ends:
-            report.outcome = Outcome.OUT_OF_TIME
-            report.work_left = True
-            results.untouched |= pks
-            logger.warning("seo_suite: IndexNow batch took too long; the rest is left for the next run")
             continue
         scheme = urls[0].split(":", 1)[0]
         location = key_location_for(scheme, host, batch.config)
         result = post_urls(host, urls, key_location=location, config=batch.config, opener=opener)
+        pacer.after_request()
         report.requests += 1
         if result.ok:
             report.urls_sent += len(urls)
@@ -319,16 +344,21 @@ def send_batch(
     dry_run: bool = False,
     opener=None,
     report=None,
-    rows: int = BATCH_ROWS,
+    rows: int | None = None,
 ) -> SendReport:
     """Claim, build and post one batch of at most ``rows`` due rows. ``report`` accumulates over calls.
 
-    Raises ``RuntimeError`` inside a transaction (see the module docstring).
+    ``rows`` defaults to the batch size preference; ``report.pacer`` carries the pause and
+    the request count across the batches of one run. Raises ``RuntimeError`` inside a
+    transaction (see the module docstring).
     """
     if in_transaction():
         raise RuntimeError("IndexNow: send_batch() must not run inside a transaction")
-    rows_limit = max(1, min(rows, BATCH_ROWS))
     report = report if report is not None else SendReport(dry_run=dry_run)
+    if report.pacer is None:
+        report.pacer = Pacer(tuning())
+    pacer = report.pacer
+    rows_limit = max(1, min(rows if rows is not None else pacer.settings.batch_size, BATCH_ROWS))
     config = config if config is not None else indexnow_config()
     if not config.enabled:
         report.outcome = Outcome.NOT_CONFIGURED
@@ -338,7 +368,7 @@ def send_batch(
         rows = _peek(now, rows_limit)
         batch = _Batch(rows, config)
         report.batches += 1 if rows else 0
-        report.urls_sent += sum(len(urls) for _host, urls, _pks in batch.requests())
+        report.urls_sent += sum(len(urls) for _host, urls, _pks in batch.requests(pacer.settings.batch_size))
         report.urls_dropped += batch.dropped
         report.outcome = Outcome.SENT if rows else Outcome.NOTHING
         return report
@@ -352,7 +382,7 @@ def send_batch(
     try:
         batch = _Batch(rows, config)
         report.urls_dropped += batch.dropped
-        results = _post_all(batch, report, opener=opener, claim_ends=claim_ends)
+        results = _post_all(batch, report, opener=opener, claim_ends=claim_ends, pacer=pacer)
     except Exception:
         # Not one section but the batch failed (e.g. the database): count an attempt, so a
         # row that always fails is dropped after MAX_ATTEMPTS instead of blocking the queue.
@@ -382,6 +412,17 @@ def drop_expired(config: IndexNowConfig, *, max_seconds: float = 1.0) -> int:
     return delete_in_batches(PendingUrl.objects.filter(queued_at__lt=cutoff), max_seconds=max_seconds).deleted
 
 
+def _run_ends(report: SendReport, pacer: Pacer) -> bool:
+    """After a sent batch: whether ``--max-seconds`` or the request limit ends the run (sets ``work_left``)."""
+    out_of_time = pacer.deadline is not None and time.monotonic() >= pacer.deadline
+    if not (out_of_time or pacer.exhausted):
+        return False
+    report.work_left = due_rows().exists()
+    if not out_of_time and report.work_left:  # the last allowed request emptied the queue: just SENT
+        report.outcome = Outcome.REQUEST_LIMIT
+    return True
+
+
 def send(*, max_seconds: float | None = 60, dry_run: bool = False, opener=None, timeout=None) -> SendReport:
     """Send batches until nothing is due, a batch backs off or fails, or ``max_seconds`` is used up."""
     report = SendReport(dry_run=dry_run)
@@ -390,15 +431,14 @@ def send(*, max_seconds: float | None = 60, dry_run: bool = False, opener=None, 
         report.outcome = Outcome.NOT_CONFIGURED
         return report
     started = time.monotonic()
+    pacer = report.pacer = Pacer(tuning())
+    pacer.deadline = None if max_seconds is None else started + max_seconds
     if not dry_run:
         report.rows_expired = drop_expired(config)
     while True:
         send_batch(config=config, dry_run=dry_run, opener=opener, report=report)
-        if report.outcome is not Outcome.SENT or dry_run:
-            break
-        if max_seconds is not None and time.monotonic() - started >= max_seconds:
-            report.work_left = due_rows().exists()
+        if report.outcome is not Outcome.SENT or dry_run or _run_ends(report, pacer):
             break
     if dry_run and report.outcome is Outcome.SENT:
-        report.work_left = due_rows().count() > BATCH_ROWS
+        report.work_left = due_rows().count() > pacer.settings.batch_size
     return report

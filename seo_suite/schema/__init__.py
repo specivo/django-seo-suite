@@ -2,7 +2,8 @@
 
 The built-in profile *library* lives in :mod:`seo_suite.schema.profiles` and is
 registered on import. Extensions register additional (namespaced) profiles,
-e.g. ``shop:Product``.
+e.g. ``shop:Product``. :func:`validate_jsonld` (from :mod:`.validation`, loaded on
+first use) checks JSON-LD locally.
 """
 
 from __future__ import annotations
@@ -19,7 +20,17 @@ __all__ = [
     "build_profiles",
     "default_serializer",
     "render_jsonld_blocks",
+    "validate_jsonld",
 ]
+
+
+def __getattr__(name: str):
+    # The validator is imported on first use: a request never loads it.
+    if name == "validate_jsonld":
+        from .validation import validate_jsonld
+
+        return validate_jsonld
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _escape_for_script(raw: str) -> str:

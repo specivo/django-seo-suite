@@ -246,3 +246,37 @@ def invalidate_robots_cache(site_id, using=None) -> None:
     from .cache import invalidate_robots
 
     invalidate_robots(site_id, using=using)
+
+
+class Preference(SiteScopeMixin, models.Model):
+    """A value saved on the "SEO Suite preferences" admin page (see :mod:`seo_suite.preferences`).
+
+    One row per registered key and scope: ``site_id`` NULL for all sites, otherwise a
+    site id (only for definitions with ``per_site``). The value is JSON text, decoded
+    and validated on every read; features never query this table, they call
+    :func:`seo_suite.preferences.get`. With no row, every value is the ``SEO_SUITE``
+    settings value.
+    """
+
+    key = models.CharField(_("key"), max_length=64)
+    site_id = models.PositiveIntegerField(
+        _("site id"), null=True, blank=True, help_text=_("Leave blank to apply to all sites.")
+    )
+    value = models.TextField(_("value"), help_text=_("The saved value as JSON."))
+    updated_at = models.DateTimeField(_("updated at"), default=timezone.now, editable=False)
+    updated_by = models.CharField(_("updated by"), max_length=150, blank=True)
+
+    class Meta:
+        app_label = "seo_suite"
+        verbose_name = _("SEO Suite preference")
+        verbose_name_plural = _("SEO Suite preferences")
+        ordering = ["key", "site_scope"]
+        constraints = [
+            # site_scope, not the nullable site_id: NULLs never collide in a unique constraint.
+            models.UniqueConstraint(fields=["key", "site_scope"], name="seo_suite_preference_unique_key_scope"),
+            site_scope_check("seo_suite_preference_scope_matches_site"),
+        ]
+
+    def __str__(self) -> str:
+        scope = gettext("site %(id)s") % {"id": self.site_id} if self.site_id is not None else gettext("all sites")
+        return f"{self.key} ({scope})"

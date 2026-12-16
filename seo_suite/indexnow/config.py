@@ -10,10 +10,18 @@
             "ENQUEUE_ON_SAVE": True,    # seo_suite.contrib.indexnow: queue saves and deletes
             "TIMEOUT": 10,              # seconds per request, 1 to 30
             "MAX_AGE_DAYS": 7,          # queued rows older than this are dropped
+            "BATCH_SIZE": 10_000,       # URLs per POST (and rows per send batch), 1 to 10,000
+            "REQUEST_PAUSE": 1.0,       # seconds between two POSTs of a run, 0 to 60
+            "MAX_REQUESTS_PER_RUN": 0,  # POSTs per command run; 0: no limit (--max-seconds bounds it)
         },
     }
 
-Every key is optional; missing keys take the defaults above. A malformed value
+Every key is optional; missing keys take the defaults above. ``BATCH_SIZE``,
+``REQUEST_PAUSE`` and ``MAX_REQUESTS_PER_RUN`` are also admin preferences
+(``INDEXNOW_BATCH_SIZE``, ``INDEXNOW_REQUEST_PAUSE``, ``INDEXNOW_MAX_REQUESTS``):
+a value saved there wins; read them through :func:`seo_suite.indexnow.tuning.tuning`.
+The defaults follow indexnow.org, Bing and Yandex (checked 2026-12-16): at most
+10,000 URLs per POST, no published request rate, 429 = slow down. A malformed value
 (check ``seo_suite.E043`` / ``E044``) turns IndexNow off: nothing is served or
 sent until it is fixed. Problem messages never contain the key.
 """
@@ -41,6 +49,9 @@ ENDPOINTS: Mapping[str, str] = MappingProxyType(
     }
 )
 
+#: The protocol's limit of URLs in one POST (indexnow.org documentation and FAQ, Yandex reference).
+MAX_URLS_PER_REQUEST = 10_000
+
 #: The key: 8 to 128 characters of ``a-z``, ``A-Z``, ``0-9`` and ``-`` (indexnow.org FAQ).
 KEY_RE = re.compile(r"^[A-Za-z0-9-]{8,128}$")
 
@@ -54,10 +65,15 @@ DEFAULTS: dict[str, Any] = {
     "ENQUEUE_ON_SAVE": True,
     "TIMEOUT": 10,
     "MAX_AGE_DAYS": 7,
+    "BATCH_SIZE": MAX_URLS_PER_REQUEST,
+    "REQUEST_PAUSE": 1.0,
+    "MAX_REQUESTS_PER_RUN": 0,
 }
 
 MIN_TIMEOUT, MAX_TIMEOUT = 1, 30
 MAX_AGE_LIMIT = 365
+MAX_PAUSE = 60
+MAX_REQUESTS_LIMIT = 100_000
 
 
 @dataclass(frozen=True)
@@ -70,6 +86,9 @@ class IndexNowConfig:
     enqueue_on_save: bool = True
     timeout: float = 10
     max_age_days: int = 7
+    batch_size: int = MAX_URLS_PER_REQUEST
+    request_pause: float = 1.0
+    max_requests_per_run: int = 0
     #: Messages for ``E043`` (the key); never contain the key itself.
     key_problems: tuple[str, ...] = ()
     #: Messages for ``E044`` (every other key of the dict).
@@ -99,8 +118,24 @@ def _key_problems(key: Any) -> tuple[str, ...]:
     return ()
 
 
-def _problems(merged: dict) -> list[str]:
+def _is_count(value: Any, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def _tuning_problems(merged: dict) -> list[str]:
     problems = []
+    if not _is_count(merged["BATCH_SIZE"], 1, MAX_URLS_PER_REQUEST):
+        problems.append(f"BATCH_SIZE must be a whole number of URLs from 1 to {MAX_URLS_PER_REQUEST:,}")
+    pause = merged["REQUEST_PAUSE"]
+    if not _is_number(pause) or not 0 <= pause <= MAX_PAUSE:
+        problems.append(f"REQUEST_PAUSE must be a number of seconds from 0 to {MAX_PAUSE}")
+    if not _is_count(merged["MAX_REQUESTS_PER_RUN"], 0, MAX_REQUESTS_LIMIT):
+        problems.append(f"MAX_REQUESTS_PER_RUN must be a whole number from 0 (no limit) to {MAX_REQUESTS_LIMIT:,}")
+    return problems
+
+
+def _problems(merged: dict) -> list[str]:
+    problems = _tuning_problems(merged)
     endpoint = merged["ENDPOINT"]
     if not isinstance(endpoint, str) or endpoint not in ENDPOINTS:
         problems.append(f"ENDPOINT must be one of {', '.join(sorted(ENDPOINTS))} (a name, not a URL)")
@@ -138,6 +173,9 @@ def parse(raw: Any) -> IndexNowConfig:
         enqueue_on_save=merged["ENQUEUE_ON_SAVE"] if valid else False,
         timeout=float(merged["TIMEOUT"]) if valid else 10.0,
         max_age_days=merged["MAX_AGE_DAYS"] if valid else 7,
+        batch_size=merged["BATCH_SIZE"] if valid else DEFAULTS["BATCH_SIZE"],
+        request_pause=float(merged["REQUEST_PAUSE"]) if valid else DEFAULTS["REQUEST_PAUSE"],
+        max_requests_per_run=merged["MAX_REQUESTS_PER_RUN"] if valid else 0,
         key_problems=key_problems,
         problems=tuple(problems),
     )

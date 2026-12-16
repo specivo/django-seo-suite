@@ -183,6 +183,7 @@ class Command(BaseCommand):
             sections = {name: sitemap for name, sitemap in sections.items() if name in wanted}
         max_seconds = options["max_seconds"] or DEFAULT_SUBMIT_SECONDS
         deadline = time.monotonic() + max_seconds
+        submitter.pacer.deadline = deadline
         for skipped in submit_changed(sections, since, site, submitter, deadline=deadline):
             self._say(f"Skipped section {skipped}.", err=True)
         return True
@@ -199,6 +200,10 @@ class Command(BaseCommand):
             return EXIT_FAILED
         if report.rejected:
             return EXIT_FAILED
+        if report.limit_reached:
+            self._say("Stopped after the maximum number of requests per run; run it again for the rest.")
+        elif report.out_of_time:
+            self._say("Stopped: the pause before the next request would pass --max-seconds; run it again for the rest.")
         return EXIT_WORK_LEFT if report.work_left else EXIT_DONE
 
     # -- the queue --------------------------------------------------------------------------------
@@ -229,6 +234,8 @@ class Command(BaseCommand):
             self._say(f"The endpoint asked to wait or did not answer;{when or ' the failed changes were dropped'}.")
         if report.outcome is Outcome.OUT_OF_TIME:
             self._say("The batch took too long; the rest is left for the next run.")
+        if report.outcome is Outcome.REQUEST_LIMIT:
+            self._say("Stopped after the maximum number of requests per run; the rest is left for the next run.")
         if report.outcome is Outcome.KEY_REJECTED:
             self._say("The endpoint says the key is not valid (HTTP 403): is the key file served?", err=True)
         return report.exit_code
