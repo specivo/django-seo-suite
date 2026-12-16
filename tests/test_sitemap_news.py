@@ -12,6 +12,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from seo_suite import preferences
 from seo_suite.sitemaps import (
     MAX_NEWS_URLS,
     NEWS_NAMESPACE,
@@ -377,6 +378,7 @@ class TestQueries:
             },
         )()
         _urls(plain)  # warm: the sites app caches the Site lookup
+        preferences.get("NEWS_TITLE_SOURCE")  # warm: the preferences snapshot (one read per 10 s)
         with CaptureQueriesContext(connection) as without:
             _urls(plain)
         with CaptureQueriesContext(connection) as with_news:

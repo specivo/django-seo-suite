@@ -127,3 +127,7 @@ class RobotsTxtAdmin(AiCrawlerPresetsMixin, IndexingGuardNoticeMixin, admin.Mode
         if obj.site_id is not None:
             return gettext("site %(id)s") % {"id": obj.site_id}
         return gettext("all sites")
+
+
+# The "SEO Suite preferences" page (registers PreferenceAdmin).
+from .preferences import admin as _preferences_admin  # noqa: E402, F401

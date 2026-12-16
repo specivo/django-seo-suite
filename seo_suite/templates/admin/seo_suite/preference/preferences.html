@@ -1,0 +1,70 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+
+{% block bodyclass %}{{ block.super }} app-{{ opts.app_label }} model-{{ opts.model_name }} change-form{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">{% translate 'Home' %}</a>
+&rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+&rsaquo; {{ title }}
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <p>{% blocktranslate trimmed %}
+    settings.py (SEO_SUITE) gives every default. A value saved here wins over it, unless
+    SEO_SUITE['LOCKED_PREFERENCES'] names the key. Changes reach every process within
+    {{ cache_seconds }} seconds with a shared cache, and within {{ shared_seconds }} seconds
+    with a per-process cache such as LocMemCache.
+  {% endblocktranslate %}</p>
+
+  {% if scopes %}
+  <form method="get" id="seo-suite-preferences-scope">
+    <label for="id_site">{% translate "Scope:" %}</label>
+    <select name="site" id="id_site">
+      <option value=""{% if site_id is None %} selected{% endif %}>{% translate "All sites" %}</option>
+      {% for scope_id, domain in scopes %}
+      <option value="{{ scope_id }}"{% if scope_id == site_id %} selected{% endif %}>{% blocktranslate with id=scope_id %}Site {{ id }}{% endblocktranslate %}{% if domain %} ({{ domain }}){% endif %}</option>
+      {% endfor %}
+    </select>
+    <input type="submit" value="{% translate 'Show' %}">
+    {% if site_id is not None %}<p class="help">{% translate "Only preferences that can differ per site are listed. Without a value for this site, the all-sites value applies." %}</p>{% endif %}
+  </form>
+  {% endif %}
+
+  <form method="post" novalidate>{% csrf_token %}
+    {% if form.non_field_errors %}{{ form.non_field_errors }}{% endif %}
+    {% for section, rows in sections.items %}
+    <fieldset class="module aligned">
+      <h2>{{ section }}</h2>
+      {% for row in rows %}
+      <div class="form-row field-{{ row.key|lower }}">
+        {{ row.field.errors }}
+        <div>
+          {{ row.field.label_tag }}
+          {{ row.field }}
+          {% if row.field.help_text %}<div class="help">{{ row.field.help_text }}</div>{% endif %}
+          <div class="help">
+            <code>{{ row.key }}</code> &middot;
+            {% translate "In use:" %} <code>{{ row.effective }}</code> ({{ row.source }}) &middot;
+            {% translate "settings.py:" %} <code>{{ row.settings_value }}</code>
+          </div>
+          {% if row.note %}<div class="help"><strong>{{ row.note }}</strong></div>{% endif %}
+          {% if row.reset %}<div>{{ row.reset }} {{ row.reset.label_tag }}</div>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </fieldset>
+    {% empty %}
+    <p>{% translate "No preferences are registered." %}</p>
+    {% endfor %}
+    {% if can_save %}
+    <div class="submit-row">
+      <input type="submit" value="{% translate 'Save' %}" class="default" name="_save">
+    </div>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

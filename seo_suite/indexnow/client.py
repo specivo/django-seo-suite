@@ -28,12 +28,11 @@ from urllib.parse import urlsplit
 
 from django.views.decorators.debug import sensitive_variables
 
-from .config import ENDPOINTS, IndexNowConfig, indexnow_config
+from .config import ENDPOINTS, MAX_URLS_PER_REQUEST, IndexNowConfig, indexnow_config
 
 logger = logging.getLogger("seo_suite")
 
-#: The protocol's limit of URLs in one POST (indexnow.org documentation).
-MAX_URLS_PER_REQUEST = 10_000
+__all__ = ["MAX_URLS_PER_REQUEST", "SubmitResult", "post_urls"]
 
 #: Bytes of a response body read (and discarded); the status code is the answer.
 MAX_RESPONSE_BYTES = 64 * 1024

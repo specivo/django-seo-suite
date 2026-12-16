@@ -233,8 +233,24 @@ class NewsSitemap(SeoSitemap):
     def news_title(self, item) -> str:
         """The article's title as it appears on the site, without author, publication or date.
 
-        Default: the resolved SEO ``title`` (without the site suffix), else ``str(item)``.
+        The preference ``NEWS_TITLE_SOURCE`` (admin page, else ``SEO_SUITE``) picks it:
+        ``"title"`` (default) the resolved SEO ``title`` without the site suffix,
+        ``"full_title"`` the title with the suffix, ``"str"`` ``str(item)``, ``"field"``
+        the item's attribute named by ``NEWS_TITLE_FIELD`` (never called). An empty
+        result falls back to the SEO title, then ``str(item)``. Override this hook to
+        decide per item; it wins over the preference.
         """
+        source = _title_source()
+        title = None
+        if source == "field":
+            title = _field_title(item, _title_field())
+        elif source == "str":
+            title = str(item)
+        elif source == "full_title":
+            metadata = self.seo_metadata(item)
+            title = getattr(metadata, "full_title", None) if metadata is not None else None
+        if isinstance(title, str) and title.strip():
+            return title
         metadata = self.seo_metadata(item)
         title = getattr(metadata, "title", None) if metadata is not None else None
         return title if isinstance(title, str) and title.strip() else str(item)
@@ -317,3 +333,46 @@ def _drop_unlisted_alternates(urls: list[dict]) -> None:
         if not any(alt["lang_code"] == default for alt in kept):
             kept = [alt for alt in kept if alt["lang_code"] != "x-default"]
         url["alternates"] = kept
+
+
+# -- the title source (admin preferences) ------------------------------------------------------------
+def _title_source() -> str:
+    from ..preferences import get
+
+    try:
+        return get("NEWS_TITLE_SOURCE")
+    except Exception:  # noqa: BLE001 - a broken preference must not break the sitemap
+        logger.exception("seo_suite: could not read NEWS_TITLE_SOURCE; using the SEO title")
+        return "title"
+
+
+def _title_field() -> str:
+    from ..preferences import get
+
+    try:
+        return get("NEWS_TITLE_FIELD")
+    except Exception:  # noqa: BLE001 - a broken preference must not break the sitemap
+        logger.exception("seo_suite: could not read NEWS_TITLE_FIELD; using the SEO title")
+        return ""
+
+
+def _field_title(item, name: str):
+    """The value of the text field ``name`` of the model instance ``item``, when it is a non-empty string.
+
+    Only a concrete ``CharField`` or ``TextField`` (subclasses included) is read, through
+    ``value_from_object``: no property, method, relation or class attribute is reached, so
+    the preference cannot run code or follow a relation on a public URL.
+    """
+    if not name or name.startswith("_"):
+        return None
+    meta = getattr(item, "_meta", None)
+    if meta is None:
+        return None
+    try:
+        field = meta.get_field(name)
+    except FieldDoesNotExist:
+        return None
+    if not isinstance(field, (models.CharField, models.TextField)) or not field.concrete:
+        return None
+    value = field.value_from_object(item)
+    return value if isinstance(value, str) else None

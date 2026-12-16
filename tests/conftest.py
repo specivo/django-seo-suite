@@ -31,16 +31,20 @@ def _isolate_registries():
 
     # purging tables that grow
     from seo_suite.maintenance import purge_registry
+    from seo_suite.preferences import preference_registry
+    from seo_suite.preferences import reset as reset_preferences
     from seo_suite.providers.registry import provider_registry, renderer_registry
     from seo_suite.resolver import reset_resolver
     from seo_suite.schema.registry import schema_registry
 
     saved_purge_targets = dict(purge_registry._targets)
+    saved_preferences = dict(preference_registry._definitions)
     saved_providers = dict(provider_registry._providers)
     saved_renderers = dict(renderer_registry._renderers)
     saved_profiles = dict(schema_registry._profiles)
     reset_resolver()
     cache.clear()
+    reset_preferences()
     yield
     provider_registry._providers.clear()
     provider_registry._providers.update(saved_providers)
@@ -52,6 +56,9 @@ def _isolate_registries():
     purge_registry._targets.update(saved_purge_targets)
     reset_resolver()
     cache.clear()
+    reset_preferences()
+    preference_registry._definitions.clear()
+    preference_registry._definitions.update(saved_preferences)
 
 
 # --- IndexNow: no test may reach the network ---

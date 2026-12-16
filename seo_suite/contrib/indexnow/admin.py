@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 from django.contrib import admin, messages
@@ -13,16 +14,21 @@ from django.utils.translation import gettext_lazy as _
 
 from seo_suite.admin_actions import PurgeActionsMixin
 from seo_suite.indexnow.config import indexnow_config
+from seo_suite.indexnow.tuning import Pacer, tuning
 
 from .models import PendingUrl
-from .sending import Outcome, send_batch, with_timeout
+from .sending import Outcome, SendReport, send_batch, with_timeout
 
 logger = logging.getLogger("seo_suite")
 
 #: Seconds one request of the admin action may wait for the endpoint.
 ADMIN_TIMEOUT = 10
-#: Rows one admin click sends (the command sends batches of 10,000).
+#: Most rows one admin click sends (fewer when the batch size preference is smaller: one POST a click).
 ADMIN_ROWS = 500
+# The longest pause between two POSTs of one admin click: the click is a web request.
+ADMIN_MAX_PAUSE = 2.0
+# The most POSTs of one admin click; the rows left unsent stay queued.
+ADMIN_MAX_REQUESTS = 10
 #: Rows the changelist counts at most (the queue can be large; COUNT(*) is not free).
 COUNT_CAP = 10_000
 
@@ -72,7 +78,17 @@ class PendingUrlAdmin(PurgeActionsMixin, admin.ModelAdmin):
             )
             return
         try:
-            report = send_batch(config=with_timeout(indexnow_config(), ADMIN_TIMEOUT), rows=ADMIN_ROWS)
+            settings = tuning()
+            settings = dataclasses.replace(
+                settings,
+                pause=min(settings.pause, ADMIN_MAX_PAUSE),
+                max_requests=min(settings.max_requests or ADMIN_MAX_REQUESTS, ADMIN_MAX_REQUESTS),
+            )
+            report = send_batch(
+                config=with_timeout(indexnow_config(), ADMIN_TIMEOUT),
+                rows=min(ADMIN_ROWS, settings.batch_size),
+                report=SendReport(pacer=Pacer(settings)),
+            )
         except Exception:  # noqa: BLE001 - an admin click never ends in a 500
             logger.exception("seo_suite: IndexNow admin send failed")
             self.message_user(request, gettext("Sending failed; see the server log."), messages.ERROR)
