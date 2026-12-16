@@ -91,6 +91,10 @@ DEFAULTS: dict[str, Any] = {
     "SITEMAP_PAGE_SIZE": None,  # URLs per SeoSitemap page; None: Django's 50,000 (10,000 suits shared hosts)
     # --- IndexNow (see seo_suite/indexnow/) ---
     "INDEXNOW": {},  # {"KEY": "<8-128 of A-Za-z0-9->", "ENDPOINT": "indexnow", ...}; {} or no KEY = off
+    # --- admin preferences (see seo_suite/preferences/): saved values override these settings ---
+    "LOCKED_PREFERENCES": [],  # preference keys fixed by settings and read-only in the admin; ["*"] = all
+    "NEWS_TITLE_SOURCE": "title",  # <news:title>: "title" (no site suffix), "full_title", "str" or "field"
+    "NEWS_TITLE_FIELD": "",  # attribute of the item read when NEWS_TITLE_SOURCE is "field"
     # --- seo_check (see seo_suite/checking/); read only by the command ---
     "CHECKS": {
         "URL_SOURCES": ["sitemaps", "seopath"],  # "objects" too, or dotted paths of callables yielding paths

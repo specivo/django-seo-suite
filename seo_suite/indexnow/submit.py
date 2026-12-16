@@ -2,8 +2,10 @@
 
 :class:`Submitter` buffers URLs per host, drops what may not be submitted
 (another host, the hidden folder, outside the key scope, a guarded host) and
-posts a batch whenever :data:`~seo_suite.indexnow.client.MAX_URLS_PER_REQUEST`
-URLs are waiting. The first failure stops it: a rejected key or a request to
+posts a batch whenever the batch size (preference ``INDEXNOW_BATCH_SIZE``, at most
+:data:`~seo_suite.indexnow.client.MAX_URLS_PER_REQUEST`) URLs are waiting, keeping
+``INDEXNOW_REQUEST_PAUSE`` between POSTs and stopping with work left after
+``INDEXNOW_MAX_REQUESTS`` of them. The first failure stops it: a rejected key or a request to
 retry later ends the run, so a cron line never hammers an endpoint.
 """
 
@@ -33,6 +35,7 @@ from .building import (
 )
 from .client import MAX_URLS_PER_REQUEST, SubmitResult, post_urls
 from .config import IndexNowConfig
+from .tuning import Pacer, tuning
 
 logger = logging.getLogger("seo_suite")
 
@@ -46,14 +49,17 @@ class SubmitReport:
     dropped: int = 0
     rejected: int = 0
     failure: SubmitResult | None = None
+    limit_reached: bool = False
+    #: The pause before the next POST would have run past ``--max-seconds``.
+    out_of_time: bool = False
     work_left: bool = False
     dry_run: bool = False
     by_host: dict[str, int] = field(default_factory=dict)
 
     @property
     def stopped(self) -> bool:
-        """A rejected key or a failure worth retrying ended the run."""
-        return self.failure is not None
+        """A rejected key, a failure worth retrying, the request limit or the time limit ended the run."""
+        return self.failure is not None or self.limit_reached or self.out_of_time
 
 
 #: URLs remembered to skip duplicates; past this only the unsent ones are kept.
@@ -63,11 +69,21 @@ SEEN_LIMIT = 100_000
 class Submitter:
     """Collects URLs, filters them and posts them per host in batches of at most 10,000."""
 
-    def __init__(self, config: IndexNowConfig, *, dry_run: bool = False, opener=None, batch_size: int | None = None):
+    def __init__(
+        self,
+        config: IndexNowConfig,
+        *,
+        dry_run: bool = False,
+        opener=None,
+        batch_size: int | None = None,
+        pacer: Pacer | None = None,
+    ):
         self.config = config
         self.dry_run = dry_run
         self.opener = opener
-        self.batch_size = min(batch_size or MAX_URLS_PER_REQUEST, MAX_URLS_PER_REQUEST)
+        self.pacer = pacer if pacer is not None else Pacer(tuning())
+        size = batch_size or self.pacer.settings.batch_size
+        self.batch_size = max(1, min(size, MAX_URLS_PER_REQUEST))
         self.report = SubmitReport(dry_run=dry_run)
         self._hosts = own_hosts()
         self._scope = key_scope(config)
@@ -110,6 +126,12 @@ class Submitter:
         report = self.report
         if report.stopped or not batch:
             return
+        if self.pacer.exhausted:
+            report.limit_reached = report.work_left = True
+            return
+        if not self.dry_run and not self.pacer.before_request():
+            report.out_of_time = report.work_left = True
+            return
         report.batches += 1
         if self.dry_run:
             report.sent += len(batch)
@@ -123,6 +145,7 @@ class Submitter:
             config=self.config,
             opener=self.opener,
         )
+        self.pacer.after_request()
         if result.ok:
             report.sent += len(batch)
             report.by_host[host] = report.by_host.get(host, 0) + len(batch)

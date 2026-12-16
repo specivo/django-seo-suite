@@ -267,7 +267,8 @@ class TestSignedUrls:
             locs = _image_locs(_sitemap([_Item("a")], lambda item: [url, "/ok.jpg"]))
         assert locs == [["https://example.com/ok.jpg"]]
         assert "signed, expiring URL" in caplog.text
-        assert "abc" not in caplog.text  # the signature is never logged
+        # the signature is never logged ("=abc", not "abc": the item's repr holds a memory address)
+        assert "=abc" not in caplog.text
 
     @override_settings(DEBUG=True)
     def test_raises_under_debug(self):
