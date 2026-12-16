@@ -36,7 +36,7 @@ from tests.perf.test_sitemap_perf import MB, _render, _sitemap
 sitemap_data = test_sitemap_perf.sitemap_data  # the fixture, shared with the sitemap perf tests
 
 LIMIT = 10_000
-PUBLISHED = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+PUBLISHED = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
 
 
 def _without_videos():

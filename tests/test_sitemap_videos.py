@@ -103,7 +103,9 @@ class TestUnchangedWithoutVideos:
     """Installing the version with video entries changes no sitemap of a site that defines no videos."""
 
     def _urls(self):
-        Article.objects.create(title="A", slug="a", updated_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC))
+        Article.objects.create(
+            title="A", slug="a", updated_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+        )
         sitemap = _sitemap(
             Article.objects.all,
             images=lambda self, item: ["/a.jpg"],
@@ -199,7 +201,7 @@ class TestTags:
         assert element.find("video:player_loc", _NS).text == "https://www.example.com/player?v=1"
 
     def test_every_optional_tag(self):
-        published = datetime.datetime(2026, 12, 1, 10, 30, 5, 123456, tzinfo=datetime.UTC)
+        published = datetime.datetime(2026, 12, 1, 10, 30, 5, 123456, tzinfo=datetime.timezone.utc)
         element = _one(
             [
                 _video(
@@ -598,8 +600,8 @@ class TestSecurityReview:
     @pytest.mark.parametrize(
         ("timezone_name", "field", "value"),
         [
-            ("Europe/Berlin", "expiration_date", datetime.datetime.max.replace(tzinfo=datetime.UTC)),
-            ("America/New_York", "publication_date", datetime.datetime(1, 1, 1, tzinfo=datetime.UTC)),
+            ("Europe/Berlin", "expiration_date", datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)),
+            ("America/New_York", "publication_date", datetime.datetime(1, 1, 1, tzinfo=datetime.timezone.utc)),
             ("Asia/Bangkok", "expiration_date", datetime.datetime.max),
         ],
     )
@@ -696,7 +698,7 @@ class TestCodeReview:
         assert written == "1799-12-31T23:50:39+00:00"
 
     def test_cleaning_is_idempotent(self):
-        published = datetime.datetime(2026, 12, 1, 10, 0, tzinfo=datetime.UTC)
+        published = datetime.datetime(2026, 12, 1, 10, 0, tzinfo=datetime.timezone.utc)
         values = [_video(publication_date=published, duration=60)]
         (first,) = _videos(_sitemap([_Item("a")], lambda item: values))[0]
         (again,) = _videos(_sitemap([_Item("a")], lambda item: [first]))[0]

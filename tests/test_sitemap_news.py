@@ -91,7 +91,7 @@ class TestUnchangedWithoutNews:
 
     def _urls(self):
         article = Article.objects.create(
-            title="A", slug="a", updated_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+            title="A", slug="a", updated_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
         )
         ArticleVideo.objects.create(article=article, title="T", description="D", thumbnail="t.jpg", file="v.mp4")
         sitemap = type(
