@@ -14,8 +14,9 @@ alternates, JSON-LD schema and Open Graph / Twitter cards — across models,
 class-based views (including listing and model-less views), and even third-party
 models you can't edit.
 
-- **No required apps.** The core ships a **single table** (the versioned
-  `robots.txt` history) and works without `django.contrib.sites` (detected at runtime).
+- **No required apps.** The core ships two tables (the versioned `robots.txt`
+  history and the admin preferences) and works without `django.contrib.sites`
+  (detected at runtime).
 - **One dependency:** Django (4.2+). Python 3.10+.
 - **Multi-provider resolver.** Metadata is merged from several sources by a clear
   precedence, then rendered by template tags.
@@ -23,6 +24,28 @@ models you can't edit.
   documented hooks — no forking, no monkeypatching.
 - **Checks its own configuration.** `manage.py check` reports settings that would
   otherwise fail silently.
+
+Technical SEO beyond metadata, each part off until you configure it:
+
+- **Redirects and a 404 log** (`seo_suite.contrib.redirects`): rules kept in the
+  admin, automatic redirects when an object's URL changes, CSV/JSON Lines import
+  and export, and a privacy-friendly 404 log to find missing redirects.
+- **Indexing control**: a non-production indexing guard, `X-Robots-Tag` headers by
+  path or view, structured robots directives, AI crawler presets for robots.txt and
+  site-verification meta tags.
+- **Sitemaps**: indexes, explicit exclusions, image, video and news entries, hidden
+  sitemaps for search consoles only, static builds, and `seo_sitemap explain` /
+  `coverage` to see why a URL is in or out.
+- **IndexNow** (`seo_suite.contrib.indexnow`): tell Bing and the other IndexNow
+  engines which public URLs changed, from a small queue sent by cron.
+- **Headless frontends**: resolved metadata as plain JSON data and an opt-in
+  endpoint.
+- **`seo_check`**: finds technical SEO mistakes in your pages' output (titles,
+  canonicals, robots, hreflang, sitemaps, JSON-LD, broken links) and can gate a
+  deploy. `seo_snapshot`, `seo_compare` and `seo_pin` compare a site's output
+  before and after adopting the package.
+- **Built for shared hosting**: no task queue needed; tables that grow are capped
+  and purged in short batches by `seo_purge`.
 
 Full documentation: <https://specivo.io/docs/django-seo-suite/>. The project is in
 alpha: minor releases may change behaviour, and every such change is listed with
@@ -238,8 +261,9 @@ version is active, the view serves `SEO_SUITE["ROBOTS_TXT_FALLBACK"]`;
 | `seo_suite.W005` | `DEFAULT_SCHEMA_PROFILES` names a profile that is not registered |
 | `seo_suite.W006` | caching is on but the cache backend is `DummyCache` |
 
-Silence one with Django's `SILENCED_SYSTEM_CHECKS`. The installation guide of the
-documentation explains each check and how to fix it.
+Each 0.5.0 feature adds its own checks (IDs 010–059, grouped by area). Silence one
+with Django's `SILENCED_SYSTEM_CHECKS`. The installation guide of the
+documentation lists every check and how to fix it.
 
 ## Extending the suite (public contract)
 

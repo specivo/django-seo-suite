@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-seo-suite"
-version = "0.4.0"
+version = "0.5.0"
 description = "SEO metadata layer for Django: titles, meta tags, canonical URLs, hreflang, JSON-LD, Open Graph and sitemaps for models and views, plus a versioned robots.txt."
 readme = "README.md"
 requires-python = ">=3.10"
