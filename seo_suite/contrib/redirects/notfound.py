@@ -49,6 +49,8 @@ from datetime import timedelta
 from django.conf import settings as django_settings
 from django.db import IntegrityError, connections, router, transaction
 from django.db.models import F
+from django.db.models.functions import Coalesce
+from django.db.models.lookups import LessThan
 from django.urls import get_script_prefix
 from django.utils import timezone
 
@@ -447,7 +449,11 @@ def evictable(alias: str | None = None):
     manager = _model()._base_manager
     rows = manager.using(alias) if alias else manager.all()
     cutoff = timezone.now() - timedelta(days=EVICT_AFTER_DAYS)
-    return rows.filter(hits=1, last_seen__lt=cutoff, ignored=False)
+    # The age test is wrapped so no planner takes the last_seen index for it: with that index SQLite read
+    # every old row and sorted them to find the first key (about 0.5 s at 1M rows, in a request). In key
+    # order the walk stops at the first match, and each batch is a primary-key window anyway.
+    unindexed_age = Coalesce("last_seen", "last_seen")
+    return rows.filter(LessThan(unindexed_age, cutoff), hits=1, ignored=False)
 
 
 def is_full(alias: str, cap: int | None = None) -> bool:
