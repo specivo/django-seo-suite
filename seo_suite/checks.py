@@ -38,6 +38,10 @@ ID                        Level    Condition
 ``seo_suite.E011``        Error    a purge target's retention, row cap or age field is not usable
 ``seo_suite.W010``        Warning  a purge target has neither a retention period nor a row cap
 ``seo_suite.W011``        Warning  a purge target's age field has no index of its own
+``seo_suite.E018``        Error    a preference's settings value is not valid (``seo_suite.preferences.checks``)
+``seo_suite.W018``        Warning  a preference's settings value is not one of its code-defined choices
+``seo_suite.E019``        Error    ``LOCKED_PREFERENCES`` is not a list of strings
+``seo_suite.W019``        Warning  ``LOCKED_PREFERENCES`` names a key no preference is registered under
 ``seo_suite.E040``        Error    a ``SITEMAPS`` entry is not importable, not a ``Sitemap`` subclass, or badly named
 ``seo_suite.E041``        Error    ``SITEMAP_EXCLUDE`` is not a list of strings
 ``seo_suite.E042``        Error    ``SITEMAP_CACHE_TTL`` is not a number of 0 or more
