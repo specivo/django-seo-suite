@@ -32,6 +32,8 @@ ID                        Level    Condition
 ``seo_suite.E033``        Error    the AI crawler data file shipped with the package cannot be loaded
 ``seo_suite.I030``        Info     the AI crawler data file was reviewed more than a year ago
 ``seo_suite.E034``        Error    a ``VERIFICATION`` entry is malformed (provider key, value, ``other`` name, shape)
+``seo_suite.W037``        Warning  the live robots.txt or the fallback has a ``Sitemap:`` line naming a hidden sitemap
+``seo_suite.W038``        Warning  robots.txt points at the public sitemap index while ``public_index`` is ``False``
 ``seo_suite.E010``        Error    ``PURGE_BATCH_SIZE`` / ``PURGE_SLEEP`` / ``PURGE_ADMIN_MAX_SECONDS`` out of range
 ``seo_suite.E011``        Error    a purge target's retention, row cap or age field is not usable
 ``seo_suite.W010``        Warning  a purge target has neither a retention period nor a row cap
@@ -411,6 +413,10 @@ from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E40
 # isort: split
 from .sitemaps.checks import check_hidden_robots, check_hidden_sitemaps  # noqa: E402
 
+# --- hidden sitemaps in robots.txt (W037, W038): seo_suite/sitemaps/robots_checks.py ---
+# isort: split
+from .sitemaps.robots_checks import check_hidden_sitemap_lines, check_robots_public_index  # noqa: E402
+
 # --- news sitemaps (W041, W042, W045): seo_suite/sitemaps/checks.py ---
 # isort: split
 from .sitemaps.checks import check_news_sitemaps  # noqa: E402
@@ -453,6 +459,8 @@ ALL_CHECKS = (
     # hidden sitemaps
     check_hidden_sitemaps,
     check_hidden_robots,
+    check_hidden_sitemap_lines,
+    check_robots_public_index,
     # IndexNow
     check_indexnow_settings,
     check_indexnow_config,

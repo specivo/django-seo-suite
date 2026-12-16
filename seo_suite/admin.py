@@ -16,7 +16,7 @@ from django.utils.translation import gettext_lazy as _
 
 from .admin_guard import IndexingGuardNoticeMixin
 from .admin_presets import AiCrawlerPresetsMixin
-from .models import RobotsTxt
+from .models import RobotsTxt, without_hidden_sitemaps
 
 RACE_MESSAGE = _("Another version was published at the same time. Reload and try again.")
 
@@ -59,8 +59,22 @@ class RobotsTxtAdmin(AiCrawlerPresetsMixin, IndexingGuardNoticeMixin, admin.Mode
     def get_changeform_initial_data(self, request):
         # Start a new version from the current live (global) content, so editing
         # and saving feels like "edit the current robots.txt".
+        # Sitemap lines naming a hidden sitemap are not served, and the add form refuses them.
         active = RobotsTxt.get_active(None)
-        return {"content": active.content} if active else {}
+        return {"content": without_hidden_sitemaps(active.content)} if active else {}
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        obj = self.get_object(request, object_id)
+        if obj is not None and request.method == "GET" and without_hidden_sitemaps(obj.content) != obj.content:
+            self.message_user(
+                request,
+                gettext(
+                    "This version has Sitemap lines that name a hidden sitemap (SITEMAP_HIDDEN). They are left "
+                    "out when robots.txt is served."
+                ),
+                level=messages.WARNING,
+            )
+        return super().change_view(request, object_id, form_url, extra_context)
 
     def save_model(self, request, obj, form, change):
         username = request.user.get_username()

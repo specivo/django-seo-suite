@@ -471,3 +471,46 @@ def reveals_hidden(text: str, config: HiddenSitemaps | None = None, *, anywhere:
         return False
     pattern = re.compile("|".join(patterns), re.IGNORECASE)
     return any(pattern.search(form) for form in decoded_forms(text))
+
+
+# --- robots.txt: Sitemap lines that name a hidden sitemap are never served ----------------------
+
+#: A robots.txt line, with its own line ending (CR, LF or CRLF; RFC 9309), so joining them gives the text back.
+_ROBOTS_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
+#: A ``Sitemap`` record as lenient parsers read it: a BOM, leading blanks, ``site-map``, or no colon.
+_SITEMAP_RECORD_RE = re.compile(r"\ufeff?[ \t]*site-?map(?:[ \t]*:|[ \t]+)", re.IGNORECASE)
+
+
+def _is_sitemap_record(line: str) -> bool:
+    return _SITEMAP_RECORD_RE.match(line) is not None
+
+
+def _names_hidden(line: str, config: HiddenSitemaps) -> bool:
+    return _is_sitemap_record(line) and reveals_hidden(line.rstrip("\r\n"), config)
+
+
+def hidden_sitemap_lines(text: str, config: HiddenSitemaps | None = None) -> list[str]:
+    """The ``Sitemap:`` lines of a robots.txt ``text`` that name a hidden sitemap (see :func:`reveals_hidden`)."""
+    config = hidden_sitemaps() if config is None else config
+    if not config.configured or not isinstance(text, str):
+        return []
+    return [line for line in _ROBOTS_LINE_RE.findall(text) if _names_hidden(line, config)]
+
+
+def strip_hidden_sitemap_lines(text: str, config: HiddenSitemaps | None = None) -> str:
+    """``text`` (a robots.txt) without the ``Sitemap:`` lines that name a hidden sitemap.
+
+    Every other byte is kept, so the text comes back unchanged (the same object)
+    when nothing is hidden or no line names a hidden path. If the check itself
+    fails, every ``Sitemap:`` line is dropped (fail closed) and the error logged.
+    """
+    try:
+        config = hidden_sitemaps() if config is None else config
+        if not config.configured or not isinstance(text, str):
+            return text
+        lines = _ROBOTS_LINE_RE.findall(text)
+        kept = [line for line in lines if not _names_hidden(line, config)]
+    except Exception:  # noqa: BLE001 - robots.txt is still served, without any Sitemap line
+        logger.exception("seo_suite: could not check robots.txt for hidden sitemaps; its Sitemap lines are left out")
+        return "".join(line for line in _ROBOTS_LINE_RE.findall(text) if not _is_sitemap_record(line))
+    return text if len(kept) == len(lines) else "".join(kept)
