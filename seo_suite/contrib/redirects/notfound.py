@@ -23,6 +23,10 @@ with no task queue, and is bounded:
    (``on_commit``), so it never holds locks in someone else's transaction.
 5. **Bounded pruning** (``NOT_FOUND_LOG_PRUNE_IN_REQUEST``): at most once an
    hour per process, up to :data:`PRUNE_ROWS` rows past retention or over the cap.
+   While the table is at its row cap the prune first evicts paths with one hit
+   that were not seen for :data:`EVICT_AFTER_DAYS` days, in committed batches
+   for at most :data:`EVICT_SECONDS`; new paths are dropped only while the log
+   is still full after that.
 
 What is stored: the normalised path, the site id, the hit count and the first
 and last time. Never an IP address, a user agent, a referrer or a query string.
@@ -74,8 +78,12 @@ FLUSH_PER_WRITE = 10
 FLUSH_SCAN = 50
 #: Seconds between two in-request prunes of one process.
 PRUNE_SECONDS = 3600.0
-#: Rows one in-request prune deletes at most.
+#: Rows one in-request prune deletes at most by retention, and again by the row cap.
 PRUNE_ROWS = 500
+#: Days a single-hit path must be unseen before it is evicted to make room in a full log.
+EVICT_AFTER_DAYS = 7
+#: Seconds one eviction may run in a request (the batch running at the deadline finishes).
+EVICT_SECONDS = 0.5
 
 LOGGED_METHODS = frozenset({"GET", "HEAD"})
 KEY_PREFIX = "nf1"
@@ -304,7 +312,7 @@ def _over_cap(alias: str, now: float) -> bool:
         checked_at = _state.cap_checked_at
         if checked_at is not None and now - checked_at < CAP_CHECK_SECONDS:
             return _state.over_cap
-    over = rows_over_cap(alias, cap - 1, limit=1) > 0  # a row at offset cap - 1: the table is full
+    over = is_full(alias, cap)
     with _state.lock:
         _state.cap_checked_at = now
         _state.over_cap = over
@@ -430,33 +438,81 @@ def _delete_keys(queryset, keys: list[int]) -> int:
     return _raw_delete(queryset.filter(pk__in=keys), queryset.db)
 
 
-def prune(alias: str | None = None, *, limit: int = PRUNE_ROWS) -> int:
-    """Delete up to ``limit`` rows: first those past retention, then the oldest above the row cap.
+def evictable(alias: str | None = None):
+    """The rows that make room when the log is full: one hit, not seen for :data:`EVICT_AFTER_DAYS` days.
 
-    Rows are picked through the ``last_seen`` index and deleted by key (lists of
-    at most ``limit``, under the SQLite and Oracle parameter limits). Returns
-    the number of rows deleted.
+    Rows marked ignored are kept: evicting one would bring the path back
+    unignored with its next 404.
+    """
+    manager = _model()._base_manager
+    rows = manager.using(alias) if alias else manager.all()
+    cutoff = timezone.now() - timedelta(days=EVICT_AFTER_DAYS)
+    return rows.filter(hits=1, last_seen__lt=cutoff, ignored=False)
+
+
+def is_full(alias: str, cap: int | None = None) -> bool:
+    """Whether the table holds ``NOT_FOUND_LOG_MAX_ROWS`` rows or more (one index-only offset read)."""
+    cap = _setting_int("NOT_FOUND_LOG_MAX_ROWS") if cap is None else cap
+    return bool(cap) and rows_over_cap(alias, cap - 1, limit=1) > 0
+
+
+def evict(alias: str, *, max_seconds: float | None = EVICT_SECONDS) -> int:
+    """When the log is full, delete :func:`evictable` rows in committed batches; the number deleted.
+
+    The batches go through :func:`seo_suite.maintenance.delete_in_batches`
+    (each one statement over a primary-key window, in autocommit) and stop
+    after the batch that runs past ``max_seconds``. Inside a transaction it
+    does nothing: a request must never hold one big delete.
+    """
+    from ...maintenance import delete_in_batches
+
+    if connections[alias].in_atomic_block or not is_full(alias):
+        return 0
+    deleted = delete_in_batches(evictable(alias), max_seconds=max_seconds).deleted
+    if deleted:
+        with _state.lock:
+            _state.cap_checked_at = None  # new paths may be added again before the next 5-minute read
+    return deleted
+
+
+def prune(alias: str | None = None, *, limit: int = PRUNE_ROWS, evict_seconds: float | None = EVICT_SECONDS) -> int:
+    """Delete rows past retention, evict single-hit rows when full, then trim the oldest above the cap.
+
+    Retention and the trim together pick at most ``limit`` rows through the
+    ``last_seen`` index and delete them by key (under the SQLite and Oracle
+    parameter limits). Eviction (:func:`evict`) runs only while the table is
+    at its row cap, in committed batches for at most ``evict_seconds``.
+    Returns the number of rows deleted.
     """
     model = _model()
     alias = alias or router.db_for_write(model)
-    deleted = 0
+    picked = 0
     days = _setting_int("NOT_FOUND_LOG_RETENTION_DAYS")
     if days:
         cutoff = timezone.now() - timedelta(days=days)
         old = model.objects.using(alias).filter(last_seen__lt=cutoff)
         keys = list(old.order_by("last_seen", "pk").values_list("pk", flat=True)[:limit])
-        deleted += _delete_keys(old, keys)
+        picked += _delete_keys(old, keys)
     cap = _setting_int("NOT_FOUND_LOG_MAX_ROWS")
-    if cap and deleted < limit:
-        excess = rows_over_cap(alias, cap, limit=limit - deleted)
-        if excess:
-            rows = model.objects.using(alias).order_by("last_seen", "pk").values_list("pk", "last_seen")[:excess]
-            rows = list(rows)
-            if rows:
-                newest = max(seen for _pk, seen in rows)
-                still_old = model.objects.using(alias).filter(last_seen__lte=newest)
-                deleted += _delete_keys(still_old, [pk for pk, _seen in rows])
-    return deleted
+    if not cap:
+        return picked
+    evicted = evict(alias, max_seconds=evict_seconds)
+    if picked < limit:
+        picked += _trim_over_cap(model, alias, cap, limit - picked)
+    return picked + evicted
+
+
+def _trim_over_cap(model, alias: str, cap: int, limit: int) -> int:
+    """Delete up to ``limit`` of the oldest rows above ``cap``."""
+    excess = rows_over_cap(alias, cap, limit=limit)
+    if not excess:
+        return 0
+    rows = list(model.objects.using(alias).order_by("last_seen", "pk").values_list("pk", "last_seen")[:excess])
+    if not rows:
+        return 0
+    newest = max(seen for _pk, seen in rows)
+    still_old = model.objects.using(alias).filter(last_seen__lte=newest)
+    return _delete_keys(still_old, [pk for pk, _seen in rows])
 
 
 # --------------------------------------------------------------------------- entry point

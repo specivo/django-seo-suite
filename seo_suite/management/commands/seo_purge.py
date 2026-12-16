@@ -4,6 +4,10 @@
 
     manage.py seo_purge <target> (--all | --older-than DAYS | --over-cap)
     manage.py seo_purge --retention        # every target by its own retention setting (cron)
+
+A target with evictable rows (the 404 log) has them purged while it is at its
+row cap: after the retention purge with ``--retention``, before the trim with
+``--over-cap``.
     manage.py seo_purge --list             # targets, row counts, retention
 
 Options: ``--batch-size N``, ``--sleep SECONDS``, ``--max-seconds N``,
@@ -203,10 +207,15 @@ class Command(BaseCommand):
             if not self._confirm_all(target):
                 return
         elif self.options["over_cap"]:
+            deadline = self._deadline()
+            evicted = self._evict(target, deadline)
             queryset = self._over_cap(target)
             if queryset is None:
-                self._result(f"{target.name}: within its row cap, nothing to purge.")
+                if not evicted:
+                    self._result(f"{target.name}: within its row cap, nothing to purge.")
                 return
+            self._purge(target, queryset, deadline=deadline)
+            return
         else:
             if not target.age_field:
                 raise CommandError(f"{target.name} has no age field: use --all.")
@@ -241,7 +250,17 @@ class Command(BaseCommand):
         if not days or not target.age_field:
             self._progress(f"{target.name}: retention off, skipped.", level=2)
             return False
-        return self._purge(target, target.older_than(days), deadline=deadline, quiet_when_empty=True)
+        purged = self._purge(target, target.older_than(days), deadline=deadline, quiet_when_empty=True)
+        return self._evict(target, deadline) or purged
+
+    def _evict(self, target: PurgeTarget, deadline) -> bool:
+        """Purge the target's evictable rows while it is at its row cap; whether any batch ran."""
+        if target.evictable is None or not target.is_full():
+            return False
+        if deadline is not None and time.monotonic() >= deadline:
+            self._set_exit(EXIT_WORK_LEFT)
+            return False
+        return self._purge(target, target.evictable(), deadline=deadline, quiet_when_empty=True, label="evicted")
 
     def _target_failed(self, target: PurgeTarget, exc: Exception):
         if not isinstance(exc, CommandError):
@@ -273,7 +292,7 @@ class Command(BaseCommand):
             return False
         return True
 
-    def _purge(self, target: PurgeTarget, queryset, *, deadline, quiet_when_empty=False) -> bool:
+    def _purge(self, target: PurgeTarget, queryset, *, deadline, quiet_when_empty=False, label="") -> bool:
         """Purge one target; return whether it found rows. Sets the exit code when work is left."""
         try:
             _check_queryset(queryset)
@@ -302,14 +321,16 @@ class Command(BaseCommand):
             self._set_exit(EXIT_WORK_LEFT)
         if result.batches == 0 and quiet_when_empty:
             return False
-        self._result(self._describe(target.name, result))
+        self._result(self._describe(target.name, result, label))
         return result.batches > 0
 
     @staticmethod
-    def _describe(name: str, result: PurgeResult) -> str:
+    def _describe(name: str, result: PurgeResult, label: str = "") -> str:
         if result.batches == 0:
             return f"{name}: nothing to purge."
         verb = "would delete" if result.dry_run else "deleted"
+        if label:
+            verb = f"{verb} ({label})"
         text = f"{name}: {verb} {result.deleted:,} rows in {result.batches:,} batches ({result.elapsed:.1f} s)"
         if not result.done:
             text += "; stopped by --max-seconds, rows are left (run again to continue)"

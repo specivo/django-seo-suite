@@ -331,6 +331,11 @@ class PurgeTarget:
     - ``after_purge``: a callable run after each purge of the target that was not a
       dry run (``seo_purge`` and the admin actions), for what the rows pointed at
       and a plain ``DELETE`` cannot remove, such as stored files. Its errors are logged.
+    - ``evictable``: a callable returning the rows that make room while the table
+      is at its row cap (the 404 log: single-hit paths unseen for a week), or
+      ``None``. ``--retention`` purges them after the retention purge, and
+      ``--over-cap`` before it trims the oldest rows, in both cases only while
+      the table is full.
     """
 
     name: str
@@ -341,6 +346,7 @@ class PurgeTarget:
     batch_size: int | None = None
     description: str = ""
     after_purge: Callable[[], Any] | None = None
+    evictable: Callable[[], models.QuerySet] | None = None
 
     def __post_init__(self):
         if self.batch_size is not None:
@@ -375,6 +381,13 @@ class PurgeTarget:
     def row_cap_value(self) -> int | None:
         cap = _setting_value(self.row_cap)
         return cap if cap else None
+
+    def is_full(self) -> bool:
+        """Whether the table holds its row cap or more rows (one offset read on the key); ``False`` without a cap."""
+        cap = self.row_cap_value()
+        if not cap:
+            return False
+        return bool(list(self.get_queryset().order_by("pk").values_list("pk", flat=True)[cap - 1 : cap]))
 
     def older_than(self, days: int, now=None) -> models.QuerySet:
         """The rows whose ``age_field`` is more than ``days`` days old."""
