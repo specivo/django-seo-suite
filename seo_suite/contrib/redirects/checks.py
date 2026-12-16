@@ -14,6 +14,7 @@ ID                        Level    Condition
 ``seo_suite.E022``        Error    a 404 log setting is malformed: ``NOT_FOUND_LOG`` or
                                    ``NOT_FOUND_LOG_PRUNE_IN_REQUEST`` not a boolean, or ``NOT_FOUND_LOG_IGNORE``
                                    not ``None`` or a list of regexes that compile
+``seo_suite.E023``        Error    ``REDIRECTS_IMPORT_STORAGE`` is not ``None`` or an alias of ``STORAGES``
 ========================  =======  ===========================================================
 
 W022 reads the database, so it carries Django's ``database`` tag and runs only
@@ -202,7 +203,34 @@ def check_not_found_log_settings(app_configs=None, **kwargs) -> list[checks.Chec
     return errors
 
 
-ALL_CHECKS = (check_boolean_settings, check_middleware, check_auto_redirect_models, check_not_found_log_settings)
+def check_import_storage(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E023: the storage alias for uploaded import files must exist (else every admin import fails)."""
+    from django.conf import settings
+
+    alias = _raw("REDIRECTS_IMPORT_STORAGE")
+    if alias is None:
+        return []
+    aliases = getattr(settings, "STORAGES", None) or {}
+    if isinstance(alias, str) and alias in aliases:
+        return []
+    return [
+        checks.Error(
+            f"SEO_SUITE['REDIRECTS_IMPORT_STORAGE'] = {alias!r} is not an alias of STORAGES, so uploaded "
+            "redirect imports cannot be stored.",
+            hint="Use None (Django's default storage) or the name of a STORAGES entry, ideally a private, "
+            f"non-listable one. Defined aliases: {', '.join(map(repr, aliases)) or 'none'}.",
+            id="seo_suite.E023",
+        )
+    ]
+
+
+ALL_CHECKS = (
+    check_boolean_settings,
+    check_middleware,
+    check_auto_redirect_models,
+    check_not_found_log_settings,
+    check_import_storage,
+)
 DATABASE_CHECKS = (check_regex_rows,)
 
 

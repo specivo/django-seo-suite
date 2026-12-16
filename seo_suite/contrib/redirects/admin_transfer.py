@@ -208,7 +208,15 @@ class RedirectTransferMixin:
             allow_regex=request.user.has_perm(f"{self.opts.app_label}.change_regex_redirect"),
         )
         token = imports.new_token()
-        name = imports.store_upload(data["file"], token)
+        try:
+            name = imports.store_upload(data["file"], token)
+        except Exception:  # noqa: BLE001 - a storage error (or an unknown alias, check E023) is a form error
+            logger.exception("seo_suite: could not store an uploaded redirect import")
+            form.add_error(
+                "file",
+                gettext("The file could not be stored. Check SEO_SUITE['REDIRECTS_IMPORT_STORAGE'] and the storage."),
+            )
+            return None
         return RedirectImport.objects.create(
             token=token,
             user_id=request.user.pk,

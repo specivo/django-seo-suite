@@ -203,10 +203,10 @@ class TestValues:
     def test_write_stores_compact_json_and_user(self, commit):
         user = _staff()
         user.username = "u" * 150
-        row, old, created = commit(preferences.set_value, "NEWS_TITLE_FIELD", "headline", user=user)
-        assert (row.value, row.updated_by, old, created) == ('"headline"', "u" * 150, None, True)
-        row, old, created = commit(preferences.set_value, "NEWS_TITLE_FIELD", "kicker")
-        assert (old, created, Preference.objects.count()) == ("headline", False, 1)
+        row, old, created = commit(preferences.set_value, "NEWS_TITLE_SOURCE", "full_title", user=user)
+        assert (row.value, row.updated_by, old, created) == ('"full_title"', "u" * 150, None, True)
+        row, old, created = commit(preferences.set_value, "NEWS_TITLE_SOURCE", "str")
+        assert (old, created, Preference.objects.count()) == ("full_title", False, 1)
 
     def test_concurrent_first_write_updates_the_winner(self, monkeypatch):
         """The insert loses to a row created in between: the row is updated, no IntegrityError."""
@@ -671,6 +671,22 @@ class TestChecks:
     def test_e018_invalid_settings_value(self, settings):
         settings.SEO_SUITE = {**settings.SEO_SUITE, "NEWS_TITLE_SOURCE": "headline"}
         assert [m.id for m in check_preference_defaults()] == ["seo_suite.E018"]
+
+    def test_w018_settings_name_an_unlisted_news_title_field(self, settings):
+        """Security review: a field not in news_title_fields is a warning, and is ignored at runtime."""
+        import gc
+
+        gc.collect()  # sitemap classes made by earlier tests
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "NEWS_TITLE_FIELD": "internal_notes"}
+        messages = check_preference_defaults()
+        assert [m.id for m in messages] == ["seo_suite.W018"] and "internal_notes" in messages[0].msg
+
+    def test_w018_not_raised_for_a_listed_field(self, settings, monkeypatch):
+        from seo_suite.sitemaps import NewsSitemap
+
+        monkeypatch.setattr(NewsSitemap, "news_title_fields", ("headline",))
+        settings.SEO_SUITE = {**settings.SEO_SUITE, "NEWS_TITLE_FIELD": "headline"}
+        assert check_preference_defaults() == []
 
     def test_e018_raising_default(self):
         def broken():

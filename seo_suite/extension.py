@@ -79,7 +79,7 @@ from .headless import SCHEMA_VERSION, SeoMetadataView, resolve_data, to_data  # 
 
 # --- X-Robots-Tag header ---
 # isort: split
-from .decorators import robots_tag, set_robots_header  # noqa: E402
+from .decorators import set_robots_header, x_robots_tag  # noqa: E402
 
 # --- site-verification meta tags ---
 # isort: split
@@ -180,7 +180,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "SeoMetadataView",
     # X-Robots-Tag header
-    "robots_tag",
+    "x_robots_tag",
     "set_robots_header",
     # site-verification meta tags
     "verification_tags",

@@ -1,16 +1,16 @@
-"""Setting ``X-Robots-Tag`` from a view: :func:`robots_tag` and :func:`set_robots_header`.
+"""Setting ``X-Robots-Tag`` from a view: :func:`x_robots_tag` and :func:`set_robots_header`.
 
 Both work without ``RobotsTagMiddleware``::
 
-    from seo_suite.decorators import robots_tag
+    from seo_suite.decorators import x_robots_tag
 
-    @robots_tag("noindex, nofollow")
+    @x_robots_tag("noindex, nofollow")
     def invoice_pdf(request, pk): ...
 
-    @robots_tag(RobotsDirectives(index=False))
+    @x_robots_tag(RobotsDirectives(index=False))
     async def export(request): ...
 
-    urlpatterns = [path("report/", robots_tag("noindex")(ReportView.as_view()))]
+    urlpatterns = [path("report/", x_robots_tag("noindex")(ReportView.as_view()))]
 
 The value (a string, a dict or a :class:`~seo_suite.robots.RobotsDirectives`)
 is checked when the decorator is applied, so a bad literal fails when the view
@@ -34,10 +34,10 @@ from asgiref.sync import iscoroutinefunction
 from .robots import RobotsDirectives
 from .robots_header import HEADER, header_value
 
-__all__ = ["robots_tag", "set_robots_header"]
+__all__ = ["x_robots_tag", "set_robots_header"]
 
 
-def robots_tag(value: Any) -> Callable:
+def x_robots_tag(value: Any) -> Callable:
     """A view decorator that sends the ``X-Robots-Tag: <value>`` HTTP header.
 
     The header goes on every response of the view, whatever its status (unlike
@@ -46,7 +46,7 @@ def robots_tag(value: Any) -> Callable:
     and with ``method_decorator`` on ``dispatch`` (also of async views).
     """
     if callable(value) and not isinstance(value, RobotsDirectives):
-        raise TypeError("robots_tag needs a value: use @robots_tag('noindex'), not @robots_tag.")
+        raise TypeError("x_robots_tag needs a value: use @x_robots_tag('noindex'), not @x_robots_tag.")
     header = header_value(value)
 
     def decorator(view: Callable) -> Callable:
@@ -74,7 +74,7 @@ def set_robots_header(response, value: Any):
     """Set ``X-Robots-Tag`` on ``response`` (replacing any value) and return it.
 
     For code that builds responses by hand. Raises ``ValueError`` or ``TypeError``
-    for a value that cannot be sent (see :func:`robots_tag`).
+    for a value that cannot be sent (see :func:`x_robots_tag`).
     """
     response[HEADER] = header_value(value)
     return response

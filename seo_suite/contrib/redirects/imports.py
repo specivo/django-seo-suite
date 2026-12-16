@@ -1,10 +1,12 @@
 """Import state (F09): uploads kept between admin requests, resumable command runs, cleanup.
 
-An admin upload is stored with ``default_storage`` under :data:`UPLOAD_DIR`, named
-by its import's random token. Each request imports a slice of it and the file is
-deleted when the import ends or is cancelled. Leftovers (an import nobody
-finished) go after :data:`RETENTION_DAYS` with ``seo_purge imports``, which also
-removes stored files whose import row is gone (:func:`remove_orphan_files`).
+An admin upload is stored under :data:`UPLOAD_DIR`, named by its import's random
+token, in the storage ``SEO_SUITE["REDIRECTS_IMPORT_STORAGE"]`` names (a
+``STORAGES`` alias; ``None``, the default, is Django's ``default_storage``).
+Each request imports a slice of it and the file is deleted when the import ends
+or is cancelled. Leftovers (an import nobody finished) go after
+:data:`RETENTION_DAYS` with ``seo_purge imports``, which also removes stored
+files whose import row is gone (:func:`remove_orphan_files`).
 """
 
 from __future__ import annotations
@@ -13,9 +15,10 @@ import logging
 import secrets
 from datetime import timedelta
 
-from django.core.files.storage import default_storage
+from django.core.files.storage import default_storage, storages
 from django.utils import timezone
 
+from ...conf import get_settings
 from .models import RedirectImport
 
 logger = logging.getLogger("seo_suite")
@@ -33,20 +36,29 @@ def new_token() -> str:
     return secrets.token_hex(16)
 
 
+def upload_storage():
+    """The storage of uploaded import files: the ``REDIRECTS_IMPORT_STORAGE`` alias, or ``default_storage``.
+
+    Raises ``InvalidStorageError`` for an alias ``STORAGES`` does not define (check ``E023``).
+    """
+    alias = get_settings().get("REDIRECTS_IMPORT_STORAGE")
+    return default_storage if alias is None else storages[alias]
+
+
 def store_upload(upload, token: str) -> str:
     """Save an uploaded file for its import; returns the storage name."""
-    return default_storage.save(f"{UPLOAD_DIR}/{token}.upload", upload)
+    return upload_storage().save(f"{UPLOAD_DIR}/{token}.upload", upload)
 
 
 def open_stored(name: str):
-    return default_storage.open(name, "rb")
+    return upload_storage().open(name, "rb")
 
 
 def delete_stored(name: str) -> None:
     if not name:
         return
     try:
-        default_storage.delete(name)
+        upload_storage().delete(name)
     except Exception:  # noqa: BLE001 - a storage error must not fail the import or the purge
         logger.exception("seo_suite: could not delete the stored import file %s", name)
 
@@ -77,7 +89,8 @@ def command_job(fingerprint: str, options_key: str) -> RedirectImport | None:
 def remove_orphan_files() -> int:
     """Delete stored uploads whose import row is gone or finished (``seo_purge imports`` runs it)."""
     try:
-        _dirs, files = default_storage.listdir(UPLOAD_DIR)
+        storage = upload_storage()
+        _dirs, files = storage.listdir(UPLOAD_DIR)
     except (FileNotFoundError, NotImplementedError):
         return 0
     except Exception:  # noqa: BLE001
@@ -93,15 +106,15 @@ def remove_orphan_files() -> int:
     removed = 0
     for token, name in list(tokens.items())[:500]:
         path = f"{UPLOAD_DIR}/{name}"
-        if token in live or _modified(path) > cutoff:
+        if token in live or _modified(storage, path) > cutoff:
             continue
         delete_stored(path)
         removed += 1
     return removed
 
 
-def _modified(path: str):
+def _modified(storage, path: str):
     try:
-        return default_storage.get_modified_time(path)
+        return storage.get_modified_time(path)
     except Exception:  # noqa: BLE001 - a storage without times: treat the file as old
         return timezone.now() - ORPHAN_GRACE * 2

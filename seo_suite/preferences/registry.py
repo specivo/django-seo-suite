@@ -38,6 +38,8 @@ class PreferenceDefinition:
     value. ``permission`` (``"app_label.codename"``) is needed in addition to
     ``seo_suite.change_preference`` to change this key. ``per_site``: rows for a
     single site may exist and win over the all-sites row for that site.
+    ``choices`` is a tuple of ``(value, label)`` or a callable returning one (read on
+    every use, for choices that depend on code loaded later, such as sitemap classes).
     """
 
     key: str
@@ -46,7 +48,7 @@ class PreferenceDefinition:
     label: Any = ""
     help_text: Any = ""
     section: Any = ""
-    choices: tuple[tuple[Any, Any], ...] = ()
+    choices: tuple[tuple[Any, Any], ...] | Callable[[], tuple[tuple[Any, Any], ...]] = ()
     min_value: float | None = None
     max_value: float | None = None
     max_length: int | None = None
@@ -60,7 +62,7 @@ class PreferenceDefinition:
             raise ValueError(f"preference key {self.key!r} must match {KEY_RE.pattern}")
         if self.kind not in KINDS:
             raise ValueError(f"preference {self.key}: kind must be one of {', '.join(KINDS)}")
-        if self.kind == "choice" and not self.choices:
+        if self.kind == "choice" and not callable(self.choices) and not self.choices:
             raise ValueError(f"preference {self.key}: a choice preference needs choices")
 
     # -- values -------------------------------------------------------------------------------------
@@ -75,8 +77,12 @@ class PreferenceDefinition:
             validator(value)
         return value
 
+    def choice_list(self) -> tuple[tuple[Any, Any], ...]:
+        """``(value, label)`` pairs; a callable ``choices`` is called each time."""
+        return tuple(self.choices()) if callable(self.choices) else tuple(self.choices)
+
     def choice_values(self) -> list[Any]:
-        return [choice for choice, _label in self.choices]
+        return [choice for choice, _label in self.choice_list()]
 
 
 def _check_int(definition: PreferenceDefinition, value: Any) -> int:

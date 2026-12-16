@@ -54,9 +54,11 @@ def form_field(definition: PreferenceDefinition) -> forms.Field:
     if definition.kind == "bool":
         return forms.BooleanField(required=False, **common)
     if definition.kind == "choice":
+        choices = [(value, label) for value, label in definition.choice_list()]
         return forms.TypedChoiceField(
-            choices=[(value, label) for value, label in definition.choices],
+            choices=choices,
             coerce=_choice_coercer(definition),
+            required="" not in {value for value, _label in choices},  # "" is a real choice ("none")
             **common,
         )
     return forms.CharField(required=False, max_length=definition.max_length, **common)
