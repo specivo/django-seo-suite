@@ -284,13 +284,29 @@ def test_in_request_prune_of_500_rows(perf_db, log_rows, perf_dataset, perf_repo
     from django.conf import settings
 
     with override_settings(SEO_SUITE={**settings.SEO_SUITE, "NOT_FOUND_LOG_RETENTION_DAYS": 90}):
-        with mock.patch.object(notfound, "_prune_slot_free", return_value=True):
+        evicted = []
+        real_evict = notfound.evict
+
+        def counting_evict(*args, **kwargs):
+            evicted.append(real_evict(*args, **kwargs))
+            return evicted[-1]
+
+        # Over the row cap the prune also evicts single-hit rows; its own share stays at PRUNE_ROWS.
+        with (
+            mock.patch.object(notfound, "_prune_slot_free", return_value=True),
+            mock.patch.object(notfound, "evict", counting_evict),
+        ):
             began = time.perf_counter()
             deleted = notfound.prune("default", limit=notfound.PRUNE_ROWS)
             took = time.perf_counter() - began
     perf_dataset.invalidate(NotFoundPath)
-    perf_report.add("404 log: in-request prune", f"{deleted} rows in {took * 1000:.0f} ms", "<= 100 ms")
-    assert deleted == notfound.PRUNE_ROWS
+    evicted_rows = sum(evicted)
+    perf_report.add(
+        "404 log: in-request prune",
+        f"{deleted} rows ({evicted_rows} evicted) in {took * 1000:.0f} ms",
+        "<= 100 ms",
+    )
+    assert deleted - evicted_rows == notfound.PRUNE_ROWS
     assert took < 0.5
 
 

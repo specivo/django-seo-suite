@@ -70,7 +70,13 @@ def test_default_resolution_overhead(monkeypatch):
     from seo_suite.providers import Context
     from seo_suite.resolver import Resolver
 
-    resolver = Resolver()
+    class NoProviders(Resolver):
+        # Default settings: no path or object rule exists. A provider that queries would fail here
+        # (no database in a micro-benchmark) and the run would time its error logging instead.
+        def get_provider_layers(self, context):
+            return []
+
+    resolver = NoProviders()
     request = RequestFactory().get("/")
 
     def resolve():
