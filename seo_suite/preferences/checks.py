@@ -1,6 +1,8 @@
 """System checks of the admin preferences (IDs 018-019, foundation range).
 
 - ``E018``: a registered preference's settings value fails its own validation.
+- ``W018``: the settings value of a preference with code-defined choices (``NEWS_TITLE_FIELD``:
+  ``news_title_fields`` of the news sitemaps) is not among them; it is ignored at runtime.
 - ``E019``: ``LOCKED_PREFERENCES`` is not a list, tuple or set of strings.
 - ``W019``: ``LOCKED_PREFERENCES`` names a key no preference is registered under.
 
@@ -18,12 +20,38 @@ from .registry import preference_registry
 TAG = "seo_suite"
 
 
+def _load_urlconf() -> None:
+    """Import the URLconf, so sitemap classes (and their ``news_title_fields``) are defined."""
+    from django.urls import get_resolver
+
+    try:
+        get_resolver().url_patterns  # noqa: B018 - the import is the point
+    except Exception:  # noqa: BLE001 - a broken URLconf is reported by Django's own checks
+        return
+
+
+def _not_a_choice(definition, value) -> checks.Warning:
+    offered = ", ".join(repr(choice) for choice in definition.choice_values()) or "none"
+    return checks.Warning(
+        f"The settings value {value!r} of preference {definition.key} is not one of its choices ({offered}).",
+        hint=("It is ignored. For NEWS_TITLE_FIELD, list the field in news_title_fields of the news sitemap class."),
+        id="seo_suite.W018",
+    )
+
+
 def check_preference_defaults(app_configs=None, **kwargs):
     errors = []
-    for definition in preference_registry.all():
+    definitions = preference_registry.all()
+    if any(callable(definition.choices) for definition in definitions):
+        _load_urlconf()
+    for definition in definitions:
         try:
-            definition.validate(definition.settings_value())
+            value = definition.settings_value()
+            definition.validate(value)
         except ValidationError as exc:
+            if callable(definition.choices) and exc.error_list[0].code == "invalid_choice":
+                errors.append(_not_a_choice(definition, value))
+                continue
             reason = "; ".join(str(message) for message in exc.messages)
             errors.append(
                 checks.Error(

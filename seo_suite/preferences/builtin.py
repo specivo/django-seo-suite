@@ -42,6 +42,13 @@ def _news_title_field():
     return get_settings()["NEWS_TITLE_FIELD"]
 
 
+def _news_title_field_choices() -> tuple[tuple[str, str], ...]:
+    """``""`` (no field) and every field listed in ``news_title_fields`` of a news sitemap class."""
+    from ..sitemaps.news import allowed_news_title_fields
+
+    return (("", _("(none: the SEO title)")), *((name, name) for name in allowed_news_title_fields()))
+
+
 def definitions() -> list[PreferenceDefinition]:
     from ..indexnow.config import MAX_PAUSE, MAX_REQUESTS_LIMIT, MAX_URLS_PER_REQUEST
 
@@ -102,15 +109,14 @@ def definitions() -> list[PreferenceDefinition]:
         ),
         PreferenceDefinition(
             key="NEWS_TITLE_FIELD",
-            kind="text",
+            kind="choice",
             default=_news_title_field,
-            max_length=64,
-            pattern=r"[A-Za-z][A-Za-z0-9_]*",
+            choices=_news_title_field_choices,
             label=_("Title field"),
             help_text=_(
-                "With 'A field of the item': the name of a text field (CharField or TextField) of the news "
-                "model, e.g. headline. Properties and relations are not read; an empty or unusable name "
-                "falls back to the SEO title. Settings: NEWS_TITLE_FIELD."
+                "With 'A field of the item': the field holding the title. Only fields a developer listed "
+                "in news_title_fields on the news sitemap class are offered; with none listed the SEO "
+                "title is used. Settings: NEWS_TITLE_FIELD."
             ),
             section=news,
         ),
