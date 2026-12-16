@@ -12,6 +12,9 @@ URLs a site has:
   (canonical targets), so each is asked for once per cycle.
 - ``findings``: every finding of the cycle, for the grouped report and the exit code.
 - ``store``: a small key-value store per rule (``run.remember``/``run.recall``).
+- ``link_targets``, ``links``: with ``--links``, every distinct link target once (its
+  kind, and once checked its outcome) and one row per page and target (integers only, so
+  a million links take a few tens of MB on disk and nothing in memory).
 
 Without ``--state`` the file is a temporary file deleted when the run ends.
 """
@@ -55,7 +58,18 @@ CREATE TABLE IF NOT EXISTS findings (
     pattern TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, detail TEXT, phase TEXT NOT NULL DEFAULT 'page', path TEXT
 );
 CREATE INDEX IF NOT EXISTS findings_group ON findings (rule, pattern);
+CREATE INDEX IF NOT EXISTS findings_path ON findings (rule, severity, path, id);
 CREATE TABLE IF NOT EXISTS store (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (kind, key));
+CREATE TABLE IF NOT EXISTS link_targets (
+    id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, host TEXT NOT NULL DEFAULT '',
+    insecure INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, outcome TEXT, severity TEXT,
+    status INTEGER, final TEXT, detail TEXT
+);
+CREATE INDEX IF NOT EXISTS link_targets_todo ON link_targets (checked, kind, host, id);
+CREATE INDEX IF NOT EXISTS link_targets_next ON link_targets (checked, kind, id);
+CREATE INDEX IF NOT EXISTS link_targets_outcome ON link_targets (outcome);
+CREATE TABLE IF NOT EXISTS links (source INTEGER NOT NULL, target INTEGER NOT NULL, tag TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS links_target ON links (target);
 """
 )
 
@@ -88,9 +102,15 @@ class Pending:
     targets: dict[str, tuple] = field(default_factory=dict)
     findings: list[tuple] = field(default_factory=list)
     store: dict[tuple[str, str], str] = field(default_factory=dict)
+    #: ``(source path, target url, kind, host, insecure, tag)`` of the batch's pages
+    links: list[tuple] = field(default_factory=list)
+    #: ``(outcome, severity, status, final, detail, target id)`` of checked link targets
+    link_results: list[tuple] = field(default_factory=list)
 
     def __bool__(self) -> bool:
-        return bool(self.facts or self.edges or self.targets or self.findings or self.store)
+        return bool(
+            self.facts or self.edges or self.targets or self.findings or self.store or self.links or self.link_results
+        )
 
 
 class NotACheckWorkFile(Exception):
@@ -111,7 +131,7 @@ class CheckWorkFile(WorkFile):
         """Forget the cycle: a new cycle starts from collecting again (the caller holds the lease)."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            for table in ("meta", "urls", "facts", "edges", "targets", "findings", "store"):
+            for table in ("meta", "urls", "facts", "edges", "targets", "findings", "store", "link_targets", "links"):
                 self.db.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
 
     def acquire(self, seconds: float) -> None:
@@ -179,9 +199,44 @@ class CheckWorkFile(WorkFile):
                 "INSERT OR REPLACE INTO store (kind, key, value) VALUES (?, ?, ?)",
                 [(kind, key, value) for (kind, key), value in pending.store.items()],
             )
+            self._commit_links(pending)
             self.set("committed_offset", offset)
             for key, value in (extra or {}).items():
                 self.set(key, value)
+
+    def _commit_links(self, pending: Pending) -> None:
+        if pending.links:
+            self.db.executemany(
+                "INSERT INTO link_targets (url, kind, host, insecure) VALUES (?, ?, ?, ?) ON CONFLICT (url) DO NOTHING",
+                list({row[1]: row[1:5] for row in pending.links}.values()),
+            )
+            self.db.executemany(
+                "INSERT INTO links (source, target, tag) SELECT u.seq, t.id, ? FROM urls u, link_targets t"
+                " WHERE u.target = ? AND t.url = ?",
+                [(tag, source, url) for source, url, _kind, _host, _insecure, tag in pending.links],
+            )
+        if pending.link_results:
+            self.db.executemany(
+                "UPDATE link_targets SET checked = 1, outcome = ?, severity = ?, status = ?, final = ?, detail = ?"
+                " WHERE id = ?",
+                pending.link_results,
+            )
+
+    def unchecked_link_targets(self, kind: str, size: int, after: int = 0) -> list[tuple]:
+        """``(id, url, kind, host)`` of ``kind`` link targets not checked yet, by id, after ``after``."""
+        return self.db.execute(
+            "SELECT id, url, kind, host FROM link_targets INDEXED BY link_targets_next"
+            " WHERE checked = 0 AND kind = ? AND id > ? ORDER BY id LIMIT ?",
+            (kind, after, size),
+        ).fetchall()
+
+    def unchecked_hosts(self, size: int) -> list[str]:
+        """Hosts with external targets not checked yet."""
+        rows = self.db.execute(
+            "SELECT DISTINCT host FROM link_targets WHERE checked = 0 AND kind = 'external' ORDER BY host LIMIT ?",
+            (size,),
+        )
+        return [row[0] for row in rows]
 
     def drop_phase(self, phase: str) -> None:
         """Findings of an interrupted phase (``finish``) are made again from scratch."""

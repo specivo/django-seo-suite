@@ -9,6 +9,8 @@
             "TITLE_LENGTH": (10, 60),
             "DESCRIPTION_LENGTH": (50, 160),
             "MAX_PAGE_BYTES": 5_000_000,
+            "EXTERNAL_HOSTS": None,                  # --links --external: any public host, or a list
+            "USER_AGENT": None,                      # of external link checks (None: the package's)
         },
     }
 
@@ -18,6 +20,7 @@ Nothing here runs unless ``seo_check`` runs.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -32,6 +35,33 @@ __all__ = ["BUILTIN_SOURCES", "OFF", "CheckSettings", "load_settings", "settings
 BUILTIN_SOURCES = ("sitemaps", "seopath", "objects")
 #: Value of ``RULES`` that switches a rule off.
 OFF = "off"
+_HOST = re.compile(r"^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.?$")
+
+
+def link_user_agent() -> str:
+    """The default ``User-Agent`` of external link checks."""
+    from .. import __version__
+
+    return f"django-seo-suite-linkcheck/{__version__} (+https://pypi.org/project/django-seo-suite/)"
+
+
+def _hosts_problem(value) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, list | tuple) or not all(isinstance(h, str) for h in value):
+        return "must be None (any public host) or a list of host names"
+    bad = [h for h in value if not _HOST.match(h.strip().lower()) or len(h) > 253]
+    return f"has entries that are not host names: {bad!r}" if bad else None
+
+
+def _agent_problem(value) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip() or len(value) > 200:
+        return "must be None or a non-empty string of at most 200 characters"
+    if not all(32 <= ord(char) < 127 for char in value):
+        return "must hold printable ASCII only (no line breaks)"
+    return None
 
 
 def _defaults() -> dict:
@@ -88,6 +118,10 @@ def settings_errors(value=None) -> list[str]:
     size = value.get("MAX_PAGE_BYTES")
     if not (isinstance(size, int) and not isinstance(size, bool) and size > 0):
         problems.append("MAX_PAGE_BYTES must be a whole number above 0")
+    for key, check in (("EXTERNAL_HOSTS", _hosts_problem), ("USER_AGENT", _agent_problem)):
+        problem = check(value.get(key))
+        if problem:
+            problems.append(f"{key} {problem}")
     if not isinstance(value.get("RULES"), dict):
         problems.append("RULES must be a dict of rule id or prefix -> 'error', 'warning', 'info' or 'off'")
     return problems
@@ -128,6 +162,9 @@ class CheckSettings:
         self.max_page_bytes = int(
             pick("MAX_PAGE_BYTES", lambda v: None if isinstance(v, int) and not isinstance(v, bool) and v > 0 else "x")
         )
+        hosts = pick("EXTERNAL_HOSTS", _hosts_problem)
+        self.external_hosts = None if hosts is None else tuple(h.strip().lower() for h in hosts)
+        self.link_user_agent: str = pick("USER_AGENT", _agent_problem) or link_user_agent()
         rules = value.get("RULES")
         self.rules: dict[str, str] = {
             str(k): v for k, v in (rules.items() if isinstance(rules, dict) else ()) if v in (*SEVERITIES, OFF)

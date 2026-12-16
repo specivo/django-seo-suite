@@ -27,6 +27,8 @@ COLUMNS = ("rule", "severity", "url", "path", "pattern", "message", "detail")
 MAX_PATTERNS = 10
 SITE_WIDE_SHARE = 0.9
 SITE_WIDE_MINIMUM = 20
+#: Rules reported per link target first (``seo_check --links``).
+LINK_PREFIX = "links."
 
 
 class Redactor:
@@ -120,6 +122,8 @@ def _rule_lines(work, group: tuple[str, str, int], evaluated: int, examples: int
     lines = [f"{severity.upper():7} {rule}  {count:,}  {_printable(description, 100)}"]
     if hint:
         lines.append(f"        fix: {_printable(hint, 200)}")
+    if rule.startswith(LINK_PREFIX):
+        return lines + _target_lines(work, rule, severity, examples)
     if evaluated >= SITE_WIDE_MINIMUM and count > SITE_WIDE_SHARE * evaluated:
         lines.append(f"        site-wide: {count:,} of {evaluated:,} URLs (every finding is in the jsonl/csv output)")
         lines += [f"          e.g. {line}" for line in _examples(work, rule, _any_pattern(work, rule), 1)]
@@ -135,6 +139,47 @@ def _rule_lines(work, group: tuple[str, str, int], evaluated: int, examples: int
     if len(patterns) > MAX_PATTERNS:
         lines.append("        (more patterns: see the jsonl/csv output)")
     return lines
+
+
+def _target_lines(work, rule: str, severity: str, examples: int) -> list[str]:
+    """``links.*``: the targets linked most (with their linking pages), then the source patterns."""
+    lines = ["        by target:"]
+    targets = work.db.execute(
+        "SELECT path, COUNT(*) AS n, COUNT(DISTINCT pattern) FROM findings WHERE rule = ? AND severity = ?"
+        " GROUP BY path ORDER BY n DESC, path LIMIT ?",
+        (rule, severity, MAX_PATTERNS + 1),
+    ).fetchall()
+    for path, n, patterns in targets[:MAX_PATTERNS]:
+        if _host_level(path):
+            row = work.db.execute(
+                "SELECT detail FROM findings WHERE rule = ? AND severity = ? AND path = ? LIMIT 1",
+                (rule, severity, path),
+            ).fetchone()
+            detail = json.loads(row[0]) if row and row[0] else {}
+            lines.append(f"          host {_printable(path, 100)}  {detail.get('links', 0):,} links on"
+                         f" {detail.get('pages', 0):,} pages")  # fmt: skip
+            continue
+        lines.append(f"          {_printable(path or '(none)', 100)}  {n:,} links from {patterns:,} pattern(s)")
+        rows = work.db.execute(
+            "SELECT url FROM findings WHERE rule = ? AND severity = ? AND path IS ? ORDER BY id LIMIT ?",
+            (rule, severity, path, examples),
+        )
+        lines += [f"            on {_printable(url or '(site)', 120)}" for (url,) in rows]
+    if len(targets) > MAX_PATTERNS:
+        lines.append("          (more targets: see the jsonl/csv output)")
+    lines.append("        by source pattern:")
+    patterns = work.db.execute(
+        "SELECT pattern, COUNT(*) AS n FROM findings WHERE rule = ? AND severity = ? GROUP BY pattern"
+        " ORDER BY n DESC, pattern LIMIT ?",
+        (rule, severity, MAX_PATTERNS),
+    )
+    lines += [f"          {_printable(pattern or '(site)', 80)}  {n:,}" for pattern, n in patterns]
+    return lines
+
+
+def _host_level(path) -> bool:
+    """Whether ``path`` names a host reported once (other link findings name a URL)."""
+    return bool(path) and "://" not in path
 
 
 def _any_pattern(work, rule: str) -> str:

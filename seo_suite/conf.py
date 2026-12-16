@@ -103,6 +103,9 @@ DEFAULTS: dict[str, Any] = {
         "TITLE_LENGTH": (10, 60),  # characters, inclusive; outside: title.length (info)
         "DESCRIPTION_LENGTH": (50, 160),  # characters, inclusive; outside: description.length (info)
         "MAX_PAGE_BYTES": 5_000_000,  # larger bodies are not parsed (response.too_large)
+        # --- link checker (seo_check --links --external) ---
+        "EXTERNAL_HOSTS": None,  # None: any public host; or ["example.org", ".example.net" (+ subdomains)]
+        "USER_AGENT": None,  # None: "django-seo-suite-linkcheck/<version> (+https://pypi.org/project/django-seo-suite/)"
     },
 }
 

@@ -51,6 +51,7 @@ FINISH_SLICE = 5_000
 _MISSING = object()
 #: Failures of the run itself, never blamed on a rule or a source.
 _STOP_THE_RUN = (ContainmentLost, LeaseHeld, OSError, sqlite3.Error)
+STOP_THE_RUN = _STOP_THE_RUN
 
 
 class SourceFailed(Exception):
@@ -141,6 +142,14 @@ class CheckOptions:
     sample: int | None = None
     sample_per_pattern: int | None = None
     batch_size: int | None = None
+    #: Opt-in rules (ids or prefixes) switched on without narrowing the others (``--links``: ``links``).
+    enable: list[str] = field(default_factory=list)
+    external: bool = False  #: ``--external``: check external link targets too
+    media: bool = False  #: ``--media``: check media file links (a storage call per file)
+    external_workers: int = 4
+    external_delay: float = 1.0
+    #: Tests only: ``_guard``/``_ports`` for the external checker (no setting or option reaches this).
+    _external_testing: dict = field(default_factory=dict)
 
     def fingerprint(self, names: list[str]) -> dict:
         """What a resumed cycle must share with the run that started it."""
@@ -150,6 +159,7 @@ class CheckOptions:
             "select": self.select, "ignore": self.ignore, "site_id": self.site_id, "language": self.language,
             "show_hidden": self.show_hidden, "sample": self.sample, "sample_per_pattern": self.sample_per_pattern,
             "format": self.output_format, "output": str(self.output) if self.output else None,
+            **({"enable": self.enable, "external": self.external, "media": self.media} if self.enable else {}),
         }  # fmt: skip
 
 
@@ -296,12 +306,17 @@ class _Runner:
         self.work: CheckWorkFile | None = None
         self.evaluator = None
         self.fetched_this_run = 0
+        self.links = None
+        if any(rule.id.startswith("links.") for rule in self.rules):
+            from .linkphase import LinkPhase
+
+            self.links = LinkPhase(self)
 
     # -- rules --------------------------------------------------------------------------
     def wanted(self, finding_id: str) -> bool:
         opts = self.options
         internal = finding_id.split(".", 1)[0] == INTERNAL  # a broken rule shows whatever is selected
-        if opts.select and not internal and not any(matches(finding_id, s) for s in opts.select):
+        if opts.select and not internal and not any(matches(finding_id, s) for s in self._chosen()):
             return False
         if any(matches(finding_id, s) for s in opts.ignore):
             return False
@@ -310,7 +325,14 @@ class _Runner:
     def _enabled(self, rule: Rule) -> bool:
         if self.options.mode not in rule.modes or not any(self.wanted(i) for i in rule.finding_ids):
             return False
-        return rule.default_enabled or any(matches(i, s) for i in rule.finding_ids for s in self.options.select)
+        chosen = self._chosen()
+        return rule.default_enabled or any(matches(i, s) for i in rule.finding_ids for s in chosen)
+
+    def _chosen(self) -> list[str]:
+        """``--select`` and the opt-in groups (``--links``) no ``--select`` narrows (``--select links.broken``)."""
+        select = self.options.select
+        enable = [e for e in self.options.enable if not any(matches(s, e) for s in select)]
+        return [*select, *enable]
 
     def _active_rules(self) -> list[Rule]:
         return sorted((rule for rule in rule_registry.all() if self._enabled(rule)), key=lambda rule: rule.id)
@@ -386,6 +408,8 @@ class _Runner:
             self.add(finding, None, page.pattern, "page")
         for rule in self.rules:
             self.apply(rule, lambda rule=rule: rule.check_page(page, self.run), page.url, page.pattern, "page")
+        if self.links is not None:
+            self.links.collect(page)
 
     # -- targets ------------------------------------------------------------------------
     def target(self, url: str) -> TargetFacts | None:
@@ -415,6 +439,12 @@ class _Runner:
     def out_of_time(self) -> bool:
         limit = self.options.max_seconds
         return limit is not None and time.monotonic() - self.started >= limit
+
+    def batch_done(self) -> bool:
+        """End the batch early: the batch's links fill the memory bound, or (not in http mode) out of time."""
+        if self.links is not None and self.links.batch_full():
+            return True
+        return self.options.mode != "http" and self.out_of_time()
 
     def at_limit(self) -> bool:
         return self.options.limit is not None and self.fetched_this_run >= self.options.limit
@@ -562,7 +592,7 @@ def _evaluate(runner: _Runner, work: CheckWorkFile, writer: FindingWriter) -> bo
             runner.walked(page)
             seqs.append(rows[len(seqs)].seq)
             runner.fetched_this_run += 1
-            if runner.out_of_time() and runner.options.mode != "http":
+            if runner.batch_done():
                 break
         _commit(runner, work, writer, seqs)
         done += len(seqs)
@@ -622,6 +652,8 @@ def _run(runner: _Runner, work: CheckWorkFile, stateful: bool) -> CheckResult:
             f"{hidden} hidden sitemap section(s) not checked; add --show-hidden to include them"
             " (sitemap.missing_indexable is skipped meanwhile)."
         )
+    if runner.links is not None and collected:
+        result.messages += runner.links.messages()
     result.evaluated, result.selected = work.counts()
     result.collected = work.db.execute("SELECT COUNT(*) FROM urls").fetchone()[0]
     if stateful and not (collected and finished):
@@ -678,13 +710,22 @@ def _cycle(runner: _Runner, work: CheckWorkFile, stateful: bool) -> tuple[bool, 
         handle = _output(runner, work)
         try:
             writer = FindingWriter(handle, opts.output_format, header=not int(work.get("committed_offset") or 0))
-            finished = collected and _evaluate(runner, work, writer)
+            finished = _links(runner, work, writer, collected and _evaluate(runner, work, writer))
             if collected and (finished or not stateful) and not work.get("finished"):
                 _finish(runner, work, writer)
         finally:
             if handle is not None:
                 handle.close()
     return collected, finished
+
+
+def _links(runner: _Runner, work: CheckWorkFile, writer: FindingWriter, pages_done: bool) -> bool:
+    """With ``--links``, check the link targets once every page is done; whether all work is done."""
+    if runner.links is None:
+        return pages_done
+    if not pages_done or runner.out_of_time():
+        return False
+    return runner.links.check_targets(lambda: _commit(runner, work, writer, []))
 
 
 def hidden_section_count() -> int:
