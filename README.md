@@ -17,7 +17,7 @@ models you can't edit.
 - **No required apps.** The core ships two tables (the versioned `robots.txt`
   history and the admin preferences) and works without `django.contrib.sites`
   (detected at runtime).
-- **One dependency:** Django (5.2+). Python 3.11+.
+- **One dependency:** Django 5.2+ (tested with 5.2, 6.0 and 6.1). Python 3.11+.
 - **Multi-provider resolver.** Metadata is merged from several sources by a clear
   precedence, then rendered by template tags.
 - **Built for extension.** A separate package can add capability through stable,
@@ -76,7 +76,8 @@ TEMPLATES = [{
 }]
 ```
 
-Then run migrations (the core app's migrations create the `robots.txt` table):
+Then run migrations (the core app's migrations create the `robots.txt` and
+preferences tables):
 
 ```bash
 python manage.py migrate
