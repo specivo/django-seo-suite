@@ -22,6 +22,8 @@ from django.urls import include, path
 from django.views.generic import DetailView
 
 from seo_suite import cache as cache_module
+from seo_suite.cache import backend as cache_backend
+from seo_suite.cache import invalidation as cache_invalidation
 from seo_suite.models import RobotsTxt
 from seo_suite.providers import Context
 from seo_suite.providers.view_mixin import SeoViewMixin
@@ -117,7 +119,7 @@ class TestReceiverErrorsAreIsolated:
         def boom(instance):
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(cache_module, "_invalidation_identities", boom)
+        monkeypatch.setattr(cache_invalidation, "_invalidation_identities", boom)
         page = Page.objects.create(title="T", slug="receiver-bug")
         assert Page.objects.filter(pk=page.pk).exists()
         assert "could not invalidate cached metadata" in caplog.text
@@ -349,7 +351,7 @@ class TestReadPathLogging:
 
     def test_logged_again_after_the_interval(self, caplog, monkeypatch):
         now = [1000.0]
-        monkeypatch.setattr(cache_module.time, "monotonic", lambda: now[0])
+        monkeypatch.setattr(cache_backend.time, "monotonic", lambda: now[0])
         cache_module.cache_get("any")  # t=0: logged
         now[0] += cache_module.CACHE_ERROR_LOG_INTERVAL - 1
         cache_module.cache_get("any")  # still inside the interval: dropped
