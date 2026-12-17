@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-seo-suite"
-version = "0.4.0"
+version = "0.5.0"
 description = "SEO metadata layer for Django: titles, meta tags, canonical URLs, hreflang, JSON-LD, Open Graph and sitemaps for models and views, plus a versioned robots.txt."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "5w0rdf15h" }]
 keywords = ["django", "seo", "metadata", "json-ld", "schema.org", "open-graph", "hreflang", "sitemap", "canonical"]
@@ -15,22 +15,22 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Web Environment",
     "Framework :: Django",
-    "Framework :: Django :: 4.2",
     "Framework :: Django :: 5.2",
     "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Internet :: WWW/HTTP :: Site Management",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-dependencies = ["django>=4.2"]
+dependencies = ["django>=5.2"]
 
 [project.optional-dependencies]
 slugify = ["python-slugify>=8.0"]
@@ -38,7 +38,9 @@ dev = [
     "pytest>=7.0",
     "pytest-django>=4.5",
     "pytest-cov",
-    "ruff",
+    # Pinned: ruff format output can change between ruff releases. CI and tox
+    # pin the same version; bump all three together with a reformat commit.
+    "ruff==0.15.16",
 ]
 
 # Discovery group that third-party extension packages publish into.
@@ -48,7 +50,7 @@ dev = [
 [project.entry-points."seo_suite.extensions"]
 
 [project.urls]
-Homepage = "https://github.com/specivo/django-seo-suite"
+Homepage = "https://specivo.io/django-seo-suite/"
 Documentation = "https://specivo.io/docs/django-seo-suite/"
 Repository = "https://github.com/specivo/django-seo-suite"
 Changelog = "https://github.com/specivo/django-seo-suite/blob/main/CHANGELOG.md"
@@ -58,12 +60,18 @@ Issues = "https://github.com/specivo/django-seo-suite/issues"
 include = ["seo_suite*"]
 
 [tool.setuptools.package-data]
-seo_suite = ["templates/**/*.html", "locale/*/LC_MESSAGES/*"]
+seo_suite = ["templates/**/*.html", "templates/**/*.xml", "locale/*/LC_MESSAGES/*", "data/*.json", "static/**/*.css"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
+# Generated migrations are neither linted nor formatted.
 extend-exclude = ["**/migrations/*"]
+
+[tool.ruff.format]
+# ruff format is the code style; line length comes from [tool.ruff]. None of the
+# selected lint rules conflict with the formatter (no COM812, ISC001, W191, Q or D).
+quote-style = "double"
 
 [tool.ruff.lint]
 # C90 (mccabe) and PLR09 (too many returns/branches/arguments/statements) keep
@@ -90,3 +98,9 @@ max-statements = 50
 DJANGO_SETTINGS_MODULE = "tests.settings_test"
 python_files = ["test_*.py"]
 pythonpath = ["."]
+# Local performance tests (tests/perf) run only when asked for: pytest -m perf.
+addopts = "-m 'not perf and not live_indexnow'"
+markers = [
+    "perf: local performance test on a real database; deselected unless -m perf is given",
+    "live_indexnow: posts to the real IndexNow endpoint; deselected unless -m live_indexnow is given",
+]

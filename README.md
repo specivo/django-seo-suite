@@ -14,15 +14,38 @@ alternates, JSON-LD schema and Open Graph / Twitter cards — across models,
 class-based views (including listing and model-less views), and even third-party
 models you can't edit.
 
-- **No required apps.** The core ships a **single table** (the versioned
-  `robots.txt` history) and works without `django.contrib.sites` (detected at runtime).
-- **One dependency:** Django (4.2+). Python 3.10+.
+- **No required apps.** The core ships two tables (the versioned `robots.txt`
+  history and the admin preferences) and works without `django.contrib.sites`
+  (detected at runtime).
+- **One dependency:** Django (5.2+). Python 3.11+.
 - **Multi-provider resolver.** Metadata is merged from several sources by a clear
   precedence, then rendered by template tags.
 - **Built for extension.** A separate package can add capability through stable,
   documented hooks — no forking, no monkeypatching.
 - **Checks its own configuration.** `manage.py check` reports settings that would
   otherwise fail silently.
+
+Technical SEO beyond metadata, each part off until you configure it:
+
+- **Redirects and a 404 log** (`seo_suite.contrib.redirects`): rules kept in the
+  admin, automatic redirects when an object's URL changes, CSV/JSON Lines import
+  and export, and a privacy-friendly 404 log to find missing redirects.
+- **Indexing control**: a non-production indexing guard, `X-Robots-Tag` headers by
+  path or view, structured robots directives, AI crawler presets for robots.txt and
+  site-verification meta tags.
+- **Sitemaps**: indexes, explicit exclusions, image, video and news entries, hidden
+  sitemaps for search consoles only, static builds, and `seo_sitemap explain` /
+  `coverage` to see why a URL is in or out.
+- **IndexNow** (`seo_suite.contrib.indexnow`): tell Bing and the other IndexNow
+  engines which public URLs changed, from a small queue sent by cron.
+- **Headless frontends**: resolved metadata as plain JSON data and an opt-in
+  endpoint.
+- **`seo_check`**: finds technical SEO mistakes in your pages' output (titles,
+  canonicals, robots, hreflang, sitemaps, JSON-LD, broken links) and can gate a
+  deploy. `seo_snapshot`, `seo_compare` and `seo_pin` compare a site's output
+  before and after adopting the package.
+- **Built for shared hosting**: no task queue needed; tables that grow are capped
+  and purged in short batches by `seo_purge`.
 
 Full documentation: <https://specivo.io/docs/django-seo-suite/>. The project is in
 alpha: minor releases may change behaviour, and every such change is listed with
@@ -238,8 +261,9 @@ version is active, the view serves `SEO_SUITE["ROBOTS_TXT_FALLBACK"]`;
 | `seo_suite.W005` | `DEFAULT_SCHEMA_PROFILES` names a profile that is not registered |
 | `seo_suite.W006` | caching is on but the cache backend is `DummyCache` |
 
-Silence one with Django's `SILENCED_SYSTEM_CHECKS`. The installation guide of the
-documentation explains each check and how to fix it.
+Each 0.5.0 feature adds its own checks (IDs 010–059, grouped by area). Silence one
+with Django's `SILENCED_SYSTEM_CHECKS`. The installation guide of the
+documentation lists every check and how to fix it.
 
 ## Extending the suite (public contract)
 
@@ -302,11 +326,71 @@ SEO_SUITE_TEST_SITES=1 pytest            # sites framework on
 SEO_SUITE_TEST_NO_CONTRIB=1 pytest       # core only
 SEO_SUITE_TEST_PRO=1 pytest              # with a fake extension package
 ruff check seo_suite tests scripts      # lint, including the complexity limits
+ruff format seo_suite tests scripts     # code style (CI runs it with --check)
 tox                                      # full Python × Django matrix
 sh scripts/check-action-pins.sh          # every GitHub Action pinned by commit SHA
 uvx complexipy seo_suite --failed        # functions above cognitive complexity 15
 uv run --no-project --with "complexipy>=9,<10" python scripts/complexity_diff.py --base main
 ```
+
+### Other databases
+
+The suite runs on in-memory SQLite. `SEO_SUITE_TEST_DATABASE_URL` points it at
+another database; the driver is installed for the test run only:
+
+| URL | Database | Driver |
+|-----|----------|--------|
+| `sqlite:///path/to/file.sqlite3` | SQLite in a file (journal mode `DELETE`); `sqlite:////abs/path` for an absolute path | none |
+| `sqlite:///path/to/file.sqlite3?journal_mode=wal` | SQLite in a file, WAL | none |
+| `postgres://user:pass@host:5432/name` | PostgreSQL | `psycopg[binary]` |
+| `mysql://user:pass@127.0.0.1:3306/name` | MySQL or MariaDB, `utf8mb4` | `mysqlclient` |
+
+CI runs the default and the sites variants on PostgreSQL 17 and MySQL 8.4;
+file-based SQLite and MariaDB are tested locally. The SQLite file is deleted
+and recreated by every run. The PostgreSQL, MySQL and
+MariaDB user must be allowed to create and drop the `test_<name>` database.
+
+`scripts/test-databases.sh` runs the default and the sites variants on each
+database. MySQL 8.4 and MariaDB 10.11 run in throwaway Docker containers
+(`djseo-test-mysql` on port 33306, `djseo-test-mariadb` on 33307, data in tmpfs),
+started one at a time and removed when the run ends; PostgreSQL runs only when
+`SEO_SUITE_TEST_POSTGRES_URL` names an existing server:
+
+```bash
+PYTHON=.venv/bin/python sh scripts/test-databases.sh                      # every database
+sh scripts/test-databases.sh sqlitewal mariadb                             # some of them
+sh scripts/test-databases.sh mysql -- tox -e db-py312-dj61-mysql           # any command, per database
+SEO_SUITE_TEST_MYSQL_PORT=43306 sh scripts/test-databases.sh mysql         # another host port
+```
+
+The tox environments `db-py312-dj61-{sqlitefile,sqlitewal,postgres,mysql,mariadb}`
+do the same with their own virtualenv and drivers; for the server databases
+they read `SEO_SUITE_TEST_{POSTGRES,MYSQL,MARIADB}_URL` (defaults match the
+script's ports). `mysqlclient` builds from source on macOS: install the MySQL
+client libraries (`brew install mysql-client`) and set
+`PKG_CONFIG_PATH=$(brew --prefix mysql-client)/lib/pkgconfig`.
+
+Django's minimum server versions: MySQL 8.0.11 (Django 5.2, 6.0), 8.4 (6.1);
+MariaDB 10.5 (5.2), 10.6 (6.0), 10.11 (6.1).
+
+### Performance tests
+
+`tests/perf/` holds local performance tests, marked `perf` and deselected by
+default, so `pytest` alone never runs them. They need a database file or
+server (they skip on in-memory SQLite) and are not run in CI:
+
+```bash
+SEO_SUITE_TEST_DATABASE_URL="sqlite:///perf.sqlite3?journal_mode=wal" \
+    .venv/bin/python -m pytest -m perf tests/perf -q
+sh scripts/test-databases.sh mysql -- .venv/bin/python -m pytest -m perf tests/perf -q
+```
+
+`SEO_SUITE_PERF_SIZE` selects the data size: `small` (default), `large`, or a
+row count for every data set (`SEO_SUITE_PERF_SIZE=2000` for a quick smoke
+run). Data sets are seeded, so every run builds the same rows. The helpers are
+in `tests/perf/harness.py` (`time_rounds`, `count_queries`, `peak_memory`,
+`ResponsivenessProbe`) and `tests/perf/data.py` (standard sizes, `bulk_seed`
+and row generators); a run ends with a table of its measurements.
 
 ### Complexity limits
 

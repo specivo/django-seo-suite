@@ -1,10 +1,13 @@
 """PathProvider (seo_suite.contrib.seopath) resolution + specificity."""
 
+import importlib
+
 import pytest
 from django.apps import apps as _apps
 
 from seo_suite.providers import Context
 from seo_suite.resolver import Resolver
+from tests.db_features import drop_partial_unique, migrate, migrate_to_latest, restore_partial_unique
 
 if not _apps.is_installed("seo_suite.contrib.seopath"):
     pytest.skip("seopath contrib app not installed", allow_module_level=True)
@@ -101,9 +104,7 @@ class TestProviderRegisteredAtStartup:
 class TestRuleEditsInvalidateCache:
     CACHE_ON = {"CACHE_TTL": 300}
 
-    def test_saving_and_deleting_a_rule_changes_the_next_resolution(
-        self, SeoPath, django_capture_on_commit_callbacks
-    ):
+    def test_saving_and_deleting_a_rule_changes_the_next_resolution(self, SeoPath, django_capture_on_commit_callbacks):
         from django.test import override_settings
 
         from tests.testapp.models import Page
@@ -126,18 +127,6 @@ class TestRuleEditsInvalidateCache:
             with django_capture_on_commit_callbacks(execute=True):
                 row.delete()
             assert r.resolve(ctx).meta_description is None
-
-
-def _drop_all_sites_constraint():
-    """Drop the partial unique index inside the test transaction (rolled back afterwards).
-
-    Lets a test create the duplicate all-sites rows an installation upgraded
-    from 0.3.0 may hold.
-    """
-    from django.db import connection
-
-    with connection.cursor() as cursor:
-        cursor.execute(f"DROP INDEX {connection.ops.quote_name('seopath_unique_path_lang_all_sites')}")
 
 
 class TestAllSitesUniqueness:
@@ -166,44 +155,125 @@ class TestAllSitesUniqueness:
         assert SeoPath.objects.filter(path="/a/").count() == 3
 
 
+class TestAllSitesUniquenessDetails:
+    def test_form_error_names_the_fields(self, SeoPath):
+        from django.core.exceptions import ValidationError
+
+        SeoPath.objects.create(path="/a/")
+        with pytest.raises(ValidationError) as excinfo:
+            SeoPath(path="/a/").full_clean()
+        assert "SEO path rule with this Path, Site and Language already exists." in str(excinfo.value)
+
+    def test_admin_form_reports_an_all_sites_duplicate(self, SeoPath, admin_client):
+        """site_scope is not a form field; the constraint on it is still validated."""
+        from django.contrib import admin
+
+        SeoPath.objects.create(path="/a/")
+        form_class = admin.site._registry[SeoPath].get_form(admin_client.get("/").wsgi_request, None)
+        data = {"path": "/a/", "site_id": "", "language": "", "extra_jsonld": "[]"}
+        form = form_class(data=data)
+        assert not form.is_valid()
+        assert "SEO path rule with this Path, Site and Language already exists." in str(form.errors["__all__"])
+        form = form_class(data={**data, "site_id": "2"})
+        assert form.is_valid(), form.errors
+
+    def test_site_zero_fails_full_clean(self, SeoPath):
+        from django.core.exceptions import ValidationError
+
+        with pytest.raises(ValidationError) as excinfo:
+            SeoPath(path="/a/", site_id=0).full_clean()
+        assert "Site 0 is not a valid site" in str(excinfo.value)
+
+    def test_moving_a_rule_onto_an_all_sites_duplicate_is_refused(self, SeoPath):
+        from django.db import IntegrityError, transaction
+
+        SeoPath.objects.create(path="/a/")
+        row = SeoPath.objects.create(path="/a/", site_id=2)
+        with pytest.raises(IntegrityError), transaction.atomic():
+            SeoPath.objects.filter(pk=row.pk).update(site_id=None)
+
+    def test_scope_out_of_step_is_refused(self, SeoPath):
+        from django.db import IntegrityError, transaction
+
+        row = SeoPath.objects.create(path="/a/", site_id=2)
+        with pytest.raises(IntegrityError), transaction.atomic():
+            SeoPath._base_manager.filter(pk=row.pk).update(site_id=3)
+
+
+@pytest.mark.django_db(transaction=True)
 class TestMigrationDuplicateCheck:
-    @staticmethod
-    def _check():
-        import importlib
+    """0002 (0.4.0) refuses all-sites duplicates; 0004 (site_scope constraints) refuses what MySQL let through."""
 
-        module = importlib.import_module("seo_suite.contrib.seopath.migrations.0002_unique_all_sites_rules")
-        return module.check_duplicate_all_sites_rules
-
-    @staticmethod
-    def _schema_editor():
-        from types import SimpleNamespace
-
-        from django.db import connection
-
-        return SimpleNamespace(connection=connection)
+    APP = "seo_suite_seopath"
 
     def test_clean_data_passes(self, SeoPath):
-        from django.apps import apps
+        from types import SimpleNamespace
 
+        from django.apps import apps
+        from django.db import connection
+
+        module = importlib.import_module("seo_suite.contrib.seopath.migrations.0002_unique_all_sites_rules")
         SeoPath.objects.create(path="/a/")
         SeoPath.objects.create(path="/a/", language="en")
         SeoPath.objects.create(path="/a/", site_id=2)
-        assert self._check()(apps, self._schema_editor()) is None
+        assert module.check_duplicate_all_sites_rules(apps, SimpleNamespace(connection=connection)) is None
 
-    def test_duplicates_stop_the_migration_with_a_list(self, SeoPath):
-        from django.apps import apps
+    def test_0002_duplicates_stop_the_migration_with_a_list(self):
+        Old = migrate((self.APP, "0001_initial")).get_model(self.APP, "SeoPath")
+        try:
+            Old.objects.create(path="/dup/", language="en")
+            Old.objects.create(path="/dup/", language="en")
+            Old.objects.create(path="/single/")
+            with pytest.raises(RuntimeError) as excinfo:
+                migrate((self.APP, "0002_unique_all_sites_rules"))
+            message = str(excinfo.value)
+            assert "path='/dup/' language='en': 2 rows" in message
+            assert "/single/" not in message
+            assert "run migrate again" in message
+            assert Old.objects.filter(path="/dup/").count() == 2  # nothing deleted
+        finally:
+            Old.objects.all().delete()
+            migrate_to_latest()
 
-        _drop_all_sites_constraint()
-        SeoPath.objects.create(path="/dup/", language="en")
-        SeoPath.objects.create(path="/dup/", language="en")
-        SeoPath.objects.create(path="/single/")
-        with pytest.raises(RuntimeError) as excinfo:
-            self._check()(apps, self._schema_editor())
-        message = str(excinfo.value)
-        assert "path='/dup/' language='en': 2 rows" in message
-        assert "/single/" not in message
-        assert "run migrate again" in message
-        assert SeoPath.objects.filter(path="/dup/").count() == 2  # nothing deleted
+    def test_0004_duplicates_and_site_zero_stop_the_migration_with_a_list(self, SeoPath):
+        Old = migrate((self.APP, "0003_site_scope")).get_model(self.APP, "SeoPath")
+        try:
+            # MySQL and MariaDB never created the 0.4.0 all-sites constraint.
+            drop_partial_unique("seopath_unique_path_lang_all_sites")
+            a = Old.objects.create(path="/dup/", language="en")
+            b = Old.objects.create(path="/dup/", language="en")
+            zero = Old.objects.create(path="/zero/", site_id=0)
+            Old.objects.create(path="/single/")
+            Old.objects.create(path="/dup/", language="en", site_id=4)
+            with pytest.raises(RuntimeError) as excinfo:
+                migrate((self.APP, "0004_site_scope_constraints"))
+            message = str(excinfo.value)
+            assert f"path='/dup/' all sites language='en': 2 rows, id {a.pk}, {b.pk}" in message
+            assert f"site_id=0 (not a valid site; set it to blank for all sites): rows with id {zero.pk}" in message
+            assert "/single/" not in message and "site_id=4" not in message
+            assert "Nothing was changed" in message
+            assert Old.objects.count() == 5  # nothing deleted
+            # The application keeps working at 0003: the surplus row can be deleted as the message says.
+            Old.objects.filter(pk=b.pk).delete()  # the 0003 model: later migrations added columns
+            assert Old.objects.get(pk=a.pk).site_scope == 0
+        finally:
+            Old.objects.all().delete()
+            restore_partial_unique(Old, "seopath_unique_path_lang_all_sites")
+            migrate_to_latest()
+
+    def test_0003_fills_the_scope(self, SeoPath, monkeypatch):
+        module = importlib.import_module("seo_suite.contrib.seopath.migrations.0003_site_scope")
+        monkeypatch.setattr(module, "BATCH_SIZE", 2)
+        Old = migrate((self.APP, "0002_unique_all_sites_rules")).get_model(self.APP, "SeoPath")
+        try:
+            for i, site in enumerate([None, 1, 2, None, 3]):
+                Old.objects.create(path=f"/p{i}/", site_id=site)
+            At0003 = migrate((self.APP, "0003_site_scope")).get_model(self.APP, "SeoPath")
+            pairs = list(At0003.objects.order_by("path").values_list("site_id", "site_scope"))
+            assert pairs == [(None, 0), (1, 1), (2, 2), (None, 0), (3, 3)]
+        finally:
+            migrate_to_latest()
+            SeoPath._base_manager.all().delete()
 
 
 class TestScriptPrefix:

@@ -124,9 +124,7 @@ class SeoColumnsMixin(models.Model):
     seo_keywords = models.CharField(max_length=255, blank=True)
     seo_robots = models.CharField(max_length=100, blank=True)
     seo_canonical = models.CharField(max_length=500, blank=True)
-    seo_og_image = models.CharField(
-        max_length=500, blank=True, help_text=_("URL or path to the social sharing image.")
-    )
+    seo_og_image = models.CharField(max_length=500, blank=True, help_text=_("URL or path to the social sharing image."))
 
     class Meta:
         abstract = True

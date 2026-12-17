@@ -256,9 +256,7 @@ class TestFinalize:
         assert f.og["image"] == "/explicit.jpg"
 
     def test_canonicalizer_applied(self):
-        f = SeoMetadata.partial(canonical_url="/page/").finalize(
-            canonicalizer=lambda u: "https://example.com" + u
-        )
+        f = SeoMetadata.partial(canonical_url="/page/").finalize(canonicalizer=lambda u: "https://example.com" + u)
         assert f.canonical_url == "https://example.com/page/"
 
     def test_full_title_combines_suffix(self):

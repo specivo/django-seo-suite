@@ -14,9 +14,10 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from .conf import get_settings
+from .site_scope import SiteScopeMixin, site_scope, site_scope_check
 
 
-class RobotsTxt(models.Model):
+class RobotsTxt(SiteScopeMixin, models.Model):
     """A single version of ``robots.txt``.
 
     Each edit is a new row, so the full history is retained. Exactly one row per
@@ -27,9 +28,10 @@ class RobotsTxt(models.Model):
     backend, because unique constraints allow multiple NULLs but only one of each
     non-NULL value.
 
-    Version numbers are unique per scope, also enforced by the database: one
-    constraint on ``(site_id, version)`` for site rows and a conditional one on
-    ``version`` for the all-sites scope (NULLs never collide in the first).
+    Version numbers are unique per scope, also enforced by the database: a
+    unique constraint on ``(site_scope, version)``, where ``site_scope`` is 0 for
+    all sites and otherwise the site id (see :mod:`seo_suite.site_scope`), so it
+    holds on every database, MySQL and MariaDB included.
     """
 
     # How many numbers save() tries when a concurrent add took the one it read.
@@ -68,16 +70,12 @@ class RobotsTxt(models.Model):
                 fields=["active_marker"],
                 name="seo_suite_robots_single_active_per_scope",
             ),
+            # site_scope, not the nullable site_id: NULLs never collide in a unique constraint.
             models.UniqueConstraint(
-                fields=["site_id", "version"],
-                name="seo_suite_robots_unique_site_version",
+                fields=["site_scope", "version"],
+                name="seo_suite_robots_unique_scope_version",
             ),
-            # site_id NULL (all sites) is never equal to itself in the constraint above.
-            models.UniqueConstraint(
-                fields=["version"],
-                condition=models.Q(site_id__isnull=True),
-                name="seo_suite_robots_unique_global_version",
-            ),
+            site_scope_check("seo_suite_robots_scope_matches_site"),
         ]
 
     def __str__(self) -> str:
@@ -131,7 +129,9 @@ class RobotsTxt(models.Model):
                 floor = self.version
 
     def _version_taken(self, using) -> bool:
-        return type(self).objects.using(using).filter(site_id=self.site_id, version=self.version).exists()
+        # The same test as the unique constraint, so the retry agrees with it.
+        scope = site_scope(self.site_id)
+        return type(self).objects.using(using).filter(site_scope=scope, version=self.version).exists()
 
     def _active_marker_value(self) -> str | None:
         if not self.is_active:
@@ -141,12 +141,13 @@ class RobotsTxt(models.Model):
     @classmethod
     def _lock_scope(cls, site_id, using) -> None:
         """Lock the scope's rows until the transaction ends (a no-op on SQLite)."""
-        list(cls.objects.using(using).select_for_update().filter(site_id=site_id).values_list("pk", flat=True))
+        rows = cls.objects.using(using).select_for_update().filter(site_scope=site_scope(site_id))
+        list(rows.values_list("pk", flat=True))
 
     @classmethod
     def _next_version(cls, site_id, using=None) -> int:
         qs = cls.objects.using(using) if using else cls.objects
-        current = qs.filter(site_id=site_id).aggregate(m=models.Max("version"))["m"]
+        current = qs.filter(site_scope=site_scope(site_id)).aggregate(m=models.Max("version"))["m"]
         return (current or 0) + 1
 
     def activate(self, username: str = "") -> None:
@@ -163,7 +164,7 @@ class RobotsTxt(models.Model):
             (
                 type(self)
                 .objects.using(using)
-                .filter(site_id=self.site_id, is_active=True)
+                .filter(site_scope=site_scope(self.site_id), is_active=True)
                 .exclude(pk=self.pk)
                 .update(is_active=False, active_marker=None)
             )
@@ -191,8 +192,8 @@ class RobotsTxt(models.Model):
         return fallback_body()
 
     def render(self, request=None) -> str:
-        """The served body: content (or fallback) plus any ``Sitemap:`` lines."""
-        return compose(self.render_body(), sitemap_lines(request))
+        """The served body: content (or fallback) plus any ``Sitemap:`` lines, lines naming hidden sitemaps left out."""
+        return without_hidden_sitemaps(compose(self.render_body(), sitemap_lines(request)))
 
 
 def _normalise(body: str) -> str:
@@ -226,8 +227,56 @@ def compose(body: str, lines: list[str]) -> str:
     return body + "".join(f"{line}\n" for line in lines)
 
 
+def without_hidden_sitemaps(text: str) -> str:
+    """``text`` without the lines that name a hidden sitemap (``SITEMAP_HIDDEN``), whatever their key.
+
+    Applied to what is served, so it covers every version (also those saved
+    before hidden sitemaps were configured) and cached bodies. Without
+    ``SITEMAP_HIDDEN`` the text is returned as it is, byte for byte.
+    """
+    if not get_settings().get("SITEMAP_HIDDEN"):
+        return text
+    from .sitemaps.hidden import strip_hidden_sitemap_lines
+
+    return strip_hidden_sitemap_lines(text)
+
+
 def invalidate_robots_cache(site_id, using=None) -> None:
     """Expire the cached rendered robots.txt bodies once the transaction commits."""
     from .cache import invalidate_robots
 
     invalidate_robots(site_id, using=using)
+
+
+class Preference(SiteScopeMixin, models.Model):
+    """A value saved on the "SEO Suite preferences" admin page (see :mod:`seo_suite.preferences`).
+
+    One row per registered key and scope: ``site_id`` NULL for all sites, otherwise a
+    site id (only for definitions with ``per_site``). The value is JSON text, decoded
+    and validated on every read; features never query this table, they call
+    :func:`seo_suite.preferences.get`. With no row, every value is the ``SEO_SUITE``
+    settings value.
+    """
+
+    key = models.CharField(_("key"), max_length=64)
+    site_id = models.PositiveIntegerField(
+        _("site id"), null=True, blank=True, help_text=_("Leave blank to apply to all sites.")
+    )
+    value = models.TextField(_("value"), help_text=_("The saved value as JSON."))
+    updated_at = models.DateTimeField(_("updated at"), default=timezone.now, editable=False)
+    updated_by = models.CharField(_("updated by"), max_length=150, blank=True)
+
+    class Meta:
+        app_label = "seo_suite"
+        verbose_name = _("SEO Suite preference")
+        verbose_name_plural = _("SEO Suite preferences")
+        ordering = ["key", "site_scope"]
+        constraints = [
+            # site_scope, not the nullable site_id: NULLs never collide in a unique constraint.
+            models.UniqueConstraint(fields=["key", "site_scope"], name="seo_suite_preference_unique_key_scope"),
+            site_scope_check("seo_suite_preference_scope_matches_site"),
+        ]
+
+    def __str__(self) -> str:
+        scope = gettext("site %(id)s") % {"id": self.site_id} if self.site_id is not None else gettext("all sites")
+        return f"{self.key} ({scope})"

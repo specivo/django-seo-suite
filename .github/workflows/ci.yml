@@ -12,14 +12,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Latest release of each supported Django major line (4.2 LTS, 5.2 LTS, 6.0).
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-        django: ["4.2", "5.2", "6.0"]
+        # Latest release of each supported Django line (5.2 LTS, 6.0, 6.1).
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        django: ["5.2", "6.0", "6.1"]
         exclude:
-          - { python: "3.13", django: "4.2" }   # Django 4.2 supports up to Python 3.12
-          - { python: "3.14", django: "4.2" }
-          - { python: "3.10", django: "6.0" }    # Django 6.0 requires Python 3.12+
-          - { python: "3.11", django: "6.0" }
+          - { python: "3.11", django: "6.0" }    # Django 6.0 and 6.1 require Python 3.12+
+          - { python: "3.11", django: "6.1" }
+        include:
+          - { python: "3.15", django: "6.1" }    # Django 5.2 and 6.0 stop at Python 3.14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -43,11 +43,11 @@ jobs:
         run: pytest -q
       # Newest cell only: fail on deprecations so the next Django's removals surface early.
       - name: Test (deprecation warnings as errors)
-        if: matrix.python == '3.14' && matrix.django == '6.0'
+        if: matrix.python == '3.14' && matrix.django == '6.1'
         run: python -W error::DeprecationWarning -W error::PendingDeprecationWarning -m pytest -q
 
   test-postgres:
-    name: PostgreSQL / py3.13 / Django 5.2
+    name: PostgreSQL / py3.13 / Django 6.1
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -73,7 +73,47 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install "Django~=5.2.0" "psycopg[binary]" pytest pytest-django
+          pip install "Django~=6.1.0" "psycopg[binary]" pytest pytest-django
+          pip install -e .
+      - name: Test (contrib on, sites off)
+        run: pytest -q
+      - name: Test (sites on)
+        env: { SEO_SUITE_TEST_SITES: "1" }
+        run: pytest -q
+
+  # MySQL 8.4 LTS: above the minimum (8.0.11) of Django 5.2, 6.0 and 6.1.
+  # MariaDB is tested locally only (scripts/test-databases.sh).
+  test-mysql:
+    name: MySQL 8.4 / py3.13 / Django 6.1
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: seo_suite
+          MYSQL_DATABASE: seo_suite
+        ports:
+          - 3306:3306
+        # TCP ping: the entrypoint's first, temporary server has no networking.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pseo_suite"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # The test run creates and drops test_seo_suite, so it connects as root.
+      SEO_SUITE_TEST_DATABASE_URL: mysql://root:seo_suite@127.0.0.1:3306/seo_suite
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmysqlclient-dev pkg-config
+          python -m pip install --upgrade pip
+          pip install "Django~=6.1.0" "mysqlclient>=2.2.1" pytest pytest-django
           pip install -e .
       - name: Test (contrib on, sites off)
         run: pytest -q
@@ -91,10 +131,12 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install ruff "Django~=5.2.0"
+          pip install "ruff==0.15.16" "Django~=6.1.0"
           pip install -e .
       # Includes the complexity limits (C90, PLR09): these fail the build.
       - run: ruff check seo_suite tests scripts
+      # Code style: the same pinned ruff version as the dev extra and tox.
+      - run: ruff format --check seo_suite tests scripts
       # Every remote action in every workflow must be pinned by commit SHA.
       - name: Pinned actions
         run: sh scripts/check-action-pins.sh
@@ -157,3 +199,6 @@ jobs:
       - run: pip install build twine
       - run: python -m build
       - run: twine check dist/*
+      # Package data: the AI crawler presets must ship in the wheel.
+      - run: python -m zipfile -l dist/*.whl | grep -q "seo_suite/data/ai_crawlers.json"
+      - run: python -m zipfile -l dist/*.whl | grep -q "seo_suite/static/seo_suite/admin/ai_crawlers.css"

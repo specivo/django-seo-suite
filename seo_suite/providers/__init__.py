@@ -36,6 +36,10 @@ class Context:
       no JSON-LD. ``SeoSitemap`` sets it, because a sitemap needs only the
       canonical and the robots value, not the schema profiles (which may query
       related objects).
+
+    ``batch`` is set when the context is resolved together with others (one
+    sitemap page); read what your provider's ``prefetch`` returned for it with
+    :meth:`prefetched`.
     """
 
     request: Any = None
@@ -45,10 +49,21 @@ class Context:
     site_id: int | None = None
     language: str | None = None
     extra: dict | None = None
+    batch: Any = None
 
     def __post_init__(self):
         if self.path is None and self.request is not None:
             self.path = getattr(self.request, "path", None)
+
+    def prefetched(self, provider, default=None):
+        """What ``provider.prefetch`` returned for this context's batch, else ``default``.
+
+        ``default`` also outside a batch, and when the provider's ``prefetch``
+        returned ``None`` or raised: ``provide`` should then query as usual.
+        """
+        if self.batch is None or self.request is not None:
+            return default
+        return self.batch.get(provider, default)
 
 
 class Provider(ABC):
@@ -70,3 +85,17 @@ class Provider(ABC):
     def provide(self, context: Context) -> SeoMetadata | None:
         """Return partial metadata, or ``None`` to abstain."""
         raise NotImplementedError
+
+    def prefetch(self, contexts: list[Context]) -> Any:  # noqa: B027 - optional hook
+        """Optional: load what ``provide`` needs for many contexts at once (0.5.0).
+
+        ``SeoSitemap`` calls it once per page, before resolving the page's items,
+        with every context of the page. They share one ``site_id``, have no
+        request and may differ in language. Return whatever ``provide`` needs
+        (for example rows keyed by path); ``provide`` reads it back with
+        ``context.prefetched(self)``. The result must equal what ``provide``
+        would find on its own. The default returns ``None``: nothing prefetched,
+        ``provide`` runs as usual. An exception is logged and the page's items
+        are resolved one by one.
+        """
+        return None

@@ -66,9 +66,7 @@ class TestDefaults:
 
 class TestPrecedence:
     def test_view_beats_object_beats_path(self, resolver):
-        provider_registry.register(
-            _StubProvider(SeoMetadata.partial(title="path"), PRECEDENCE_PATH)
-        )
+        provider_registry.register(_StubProvider(SeoMetadata.partial(title="path"), PRECEDENCE_PATH))
         obj = _DummyObject(SeoMetadata.partial(title="object"))
         view = _DummyObject(SeoMetadata.partial(title="view"))
         result = resolver.resolve(Context(path="/", object=obj, view=view))
@@ -85,12 +83,8 @@ class TestPrecedence:
 
     def test_intermediate_priority_provider(self, resolver):
         # An extension provider at priority 35 sits between PATH(30) and OBJECT(40).
-        provider_registry.register(
-            _StubProvider(SeoMetadata.partial(title="path"), PRECEDENCE_PATH)
-        )
-        provider_registry.register(
-            _StubProvider(SeoMetadata.partial(title="ext35"), 35)
-        )
+        provider_registry.register(_StubProvider(SeoMetadata.partial(title="path"), PRECEDENCE_PATH))
+        provider_registry.register(_StubProvider(SeoMetadata.partial(title="ext35"), 35))
         result = resolver.resolve(Context(path="/"))
         assert result.title == "ext35"
 

@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "reviewed": "2026-12-15",
+  "crawlers": [
+    {
+      "token": "GPTBot",
+      "operator": "OpenAI",
+      "purpose": "training",
+      "kind": "crawler",
+      "honours_robots": true,
+      "source": "https://developers.openai.com/api/docs/bots",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Collects content to train OpenAI's generative AI models. Blocking it does not affect ChatGPT search."
+    },
+    {
+      "token": "ClaudeBot",
+      "operator": "Anthropic",
+      "purpose": "training",
+      "kind": "crawler",
+      "honours_robots": true,
+      "source": "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-prevent-crawling",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Collects web content that may be used to train Anthropic's models."
+    },
+    {
+      "token": "Google-Extended",
+      "operator": "Google",
+      "purpose": "training",
+      "kind": "product-token",
+      "honours_robots": true,
+      "source": "https://developers.google.com/crawling/docs/google-extended",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Controls whether pages Googlebot fetched train and ground Gemini. Does not affect Google Search."
+    },
+    {
+      "token": "Applebot-Extended",
+      "operator": "Apple",
+      "purpose": "training",
+      "kind": "product-token",
+      "honours_robots": true,
+      "source": "https://support.apple.com/en-us/119829",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Controls whether pages Applebot fetched train Apple's foundation models. Search is not affected."
+    },
+    {
+      "token": "CCBot",
+      "operator": "Common Crawl",
+      "purpose": "training",
+      "kind": "crawler",
+      "honours_robots": true,
+      "source": "https://commoncrawl.org/ccbot",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "unverified": ["purpose"],
+      "note": "Crawls for Common Crawl's open web archive; listed under training as the closest fit."
+    },
+    {
+      "token": "OAI-SearchBot",
+      "operator": "OpenAI",
+      "purpose": "search",
+      "kind": "crawler",
+      "honours_robots": true,
+      "source": "https://developers.openai.com/api/docs/bots",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Finds pages for ChatGPT search. Blocking it keeps your site out of ChatGPT search results."
+    },
+    {
+      "token": "Claude-SearchBot",
+      "operator": "Anthropic",
+      "purpose": "search",
+      "kind": "crawler",
+      "honours_robots": true,
+      "source": "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-prevent-crawling",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Indexes pages to improve search results for Claude users."
+    },
+    {
+      "token": "PerplexityBot",
+      "operator": "Perplexity",
+      "purpose": "search",
+      "kind": "crawler",
+      "honours_robots": true,
+      "source": "https://docs.perplexity.ai/guides/bots",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Finds and links pages in Perplexity search results. Perplexity says it is not used to train models."
+    },
+    {
+      "token": "ChatGPT-User",
+      "operator": "OpenAI",
+      "purpose": "user",
+      "kind": "crawler",
+      "honours_robots": "partly",
+      "source": "https://developers.openai.com/api/docs/bots",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Fetches a page when a ChatGPT user asks for it."
+    },
+    {
+      "token": "Claude-User",
+      "operator": "Anthropic",
+      "purpose": "user",
+      "kind": "crawler",
+      "honours_robots": true,
+      "source": "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-prevent-crawling",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Fetches a page when a Claude user asks a question about it."
+    },
+    {
+      "token": "Perplexity-User",
+      "operator": "Perplexity",
+      "purpose": "user",
+      "kind": "crawler",
+      "honours_robots": "partly",
+      "source": "https://docs.perplexity.ai/guides/bots",
+      "added": "2026-12-15",
+      "last_reviewed": "2026-12-15",
+      "note": "Fetches a page to answer a Perplexity user's question."
+    }
+  ]
+}

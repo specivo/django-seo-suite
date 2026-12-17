@@ -18,6 +18,51 @@ ID                        Level    Condition
 ``seo_suite.W004``        Warning  ``SEO_SUITE`` has a key the package does not know
 ``seo_suite.W005``        Warning  a ``DEFAULT_SCHEMA_PROFILES`` key is not a registered profile
 ``seo_suite.W006``        Warning  a cache TTL is set but the cache backend is ``DummyCache``
+``seo_suite.E030``        Error    an ``INDEXING_GUARD*`` key has the wrong type
+``seo_suite.W030``        Warning  ``INDEXING_GUARD`` is ``True`` (only under ``check --deploy``)
+``seo_suite.W031``        Warning  ``INDEXING_GUARD_HOSTS`` is set while the guard is off
+``seo_suite.W032``        Warning  the guard is on but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
+``seo_suite.E031``        Error    a ``robots`` value in ``DEFAULTS`` / ``SITE_DEFAULTS`` is not a valid robots value
+``seo_suite.W033``        Warning  a settings ``robots`` value has directives with no effect in Google, or unknown ones
+``seo_suite.E045``        Error    ``HEADLESS_FIELDS`` is not ``None`` or a list of known keys, or has ``extra_head``
+``seo_suite.E032``        Error    ``ROBOTS_HEADER_RULES`` / ``ROBOTS_HEADER_FROM_METADATA`` malformed
+``seo_suite.W034``        Warning  a header rule matches every path (the whole site)
+``seo_suite.W035``        Warning  a header rule pattern starts with ``.*`` (slow on long paths, and redundant)
+``seo_suite.W036``        Warning  header settings are set but ``RobotsTagMiddleware`` is not in ``MIDDLEWARE``
+``seo_suite.E033``        Error    the AI crawler data file shipped with the package cannot be loaded
+``seo_suite.I030``        Info     the AI crawler data file was reviewed more than a year ago
+``seo_suite.E034``        Error    a ``VERIFICATION`` entry is malformed (provider key, value, ``other`` name, shape)
+``seo_suite.W037``        Warning  the live robots.txt or the fallback has a line naming a hidden sitemap
+``seo_suite.W038``        Warning  robots.txt points at the public sitemap index while ``public_index`` is ``False``
+``seo_suite.E010``        Error    ``PURGE_BATCH_SIZE`` / ``PURGE_SLEEP`` / ``PURGE_ADMIN_MAX_SECONDS`` out of range
+``seo_suite.E011``        Error    a purge target's retention, row cap or age field is not usable
+``seo_suite.W010``        Warning  a purge target has neither a retention period nor a row cap
+``seo_suite.W011``        Warning  a purge target's age field has no index of its own
+``seo_suite.E018``        Error    a preference's settings value is not valid (``seo_suite.preferences.checks``)
+``seo_suite.W018``        Warning  a preference's settings value is not one of its code-defined choices
+``seo_suite.E019``        Error    ``LOCKED_PREFERENCES`` is not a list of strings
+``seo_suite.W019``        Warning  ``LOCKED_PREFERENCES`` names a key no preference is registered under
+``seo_suite.E040``        Error    a ``SITEMAPS`` entry is not importable, not a ``Sitemap`` subclass, or badly named
+``seo_suite.E041``        Error    ``SITEMAP_EXCLUDE`` is not a list of strings
+``seo_suite.E042``        Error    ``SITEMAP_CACHE_TTL`` is not a number of 0 or more
+``seo_suite.W040``        Warning  a ``SITEMAP_EXCLUDE`` entry does not start with ``/`` (it can never match)
+``seo_suite.E046``        Error    ``SITEMAP_HIDDEN`` is malformed (nothing hidden is served; the sections stay hidden)
+``seo_suite.E047``        Error    a ``ROBOTS_SITEMAP_URLS`` entry points at a hidden sitemap
+``seo_suite.W046``        Warning  a hidden sitemap path has fewer than 16 hard-to-guess characters
+``seo_suite.W047``        Warning  ``SITEMAP_HIDDEN["public_index"]`` is ``False`` while some sections are public
+``seo_suite.W048``        Warning  a hidden section's file is outside the folder of the hidden index
+``seo_suite.W049``        Warning  the ``SITEMAP_HIDDEN`` ``secret_path_env`` variable is not set
+``seo_suite.W023``        Warning  ``NOT_FOUND_LOG`` is on but ``seo_suite.contrib.redirects`` is not installed
+``seo_suite.E048``        Error    ``SITEMAP_PAGE_SIZE`` is not ``None`` or a whole number from 1 to 50,000
+``seo_suite.E043``        Error    ``INDEXNOW["KEY"]`` is not 8-128 characters of ``A-Z a-z 0-9 -``
+``seo_suite.E044``        Error    ``INDEXNOW`` is malformed (endpoint, key location, timeout, ...)
+``seo_suite.W043``        Warning  an IndexNow key is set but no host can be built for the URLs
+``seo_suite.W044``        Warning  an IndexNow key is set but the key file is not served at ``/<KEY>.txt``
+``seo_suite.W041``        Warning  a ``NewsSitemap`` section has no ``publication_name`` or ``publication_date_field``
+``seo_suite.W042``        Warning  a ``NewsSitemap`` window is not 0-2 days (exclusive of 0) or ``limit`` not 1-1,000
+``seo_suite.W045``        Warning  a ``NewsSitemap`` ``publication_date_field`` is missing, not a date or not indexed
+``seo_suite.E050``        Error    ``CHECKS`` (``seo_check``) has a value of the wrong type or an unknown URL source
+``seo_suite.W050``        Warning  ``CHECKS`` has an unknown key, or ``RULES`` names no rule or a bad severity
 ========================  =======  ===========================================================
 """
 
@@ -58,7 +103,7 @@ def _load(value: Any) -> tuple[Any, str | None]:
 
 
 def _caching_enabled() -> bool:
-    for key in ("CACHE_TTL", "ROBOTS_CACHE_TTL"):
+    for key in ("CACHE_TTL", "ROBOTS_CACHE_TTL", "SITEMAP_CACHE_TTL"):
         try:
             if (_raw(key) or 0) > 0:
                 return True
@@ -128,7 +173,7 @@ def check_cache_backend(app_configs=None, **kwargs) -> list[checks.CheckMessage]
             checks.Warning(
                 f"SEO_SUITE caching is enabled but cache {alias!r} uses DummyCache.",
                 hint="Caching is configured but will store nothing; point CACHE_BACKEND at a real cache "
-                "or set CACHE_TTL and ROBOTS_CACHE_TTL to 0.",
+                "or set CACHE_TTL, ROBOTS_CACHE_TTL and SITEMAP_CACHE_TTL to 0.",
                 id="seo_suite.W006",
             )
         ]
@@ -309,13 +354,83 @@ def check_default_schema_profiles(app_configs=None, **kwargs) -> list[checks.Che
         return []
     return [
         checks.Warning(
-            f"SEO_SUITE['DEFAULT_SCHEMA_PROFILES'] has unregistered profile keys: "
-            f"{', '.join(map(repr, unknown))}.",
+            f"SEO_SUITE['DEFAULT_SCHEMA_PROFILES'] has unregistered profile keys: {', '.join(map(repr, unknown))}.",
             hint=f"Registered keys: {', '.join(schema_registry.keys())}.",
             id="seo_suite.W005",
         )
     ]
 
+
+# --- headless data (E045) --------------------------------------------------------------
+
+
+def check_headless_fields(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """E045: ``HEADLESS_FIELDS`` must be ``None`` or a list/tuple of known keys; never ``extra_head``."""
+    from .headless import _NEVER_EXPOSED, FIELDS
+
+    value = _raw("HEADLESS_FIELDS")
+    if value is None:
+        return []
+    hint = f"Use None (the default keys) or a list of: {', '.join(FIELDS)}."
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        return [
+            checks.Error(
+                f"SEO_SUITE['HEADLESS_FIELDS'] = {value!r} is not a list; the default keys are served instead.",
+                hint=hint,
+                id="seo_suite.E045",
+            )
+        ]
+    bad = [name for name in value if name != "version" and (name not in FIELDS or name in _NEVER_EXPOSED)]
+    if not bad:
+        return []
+    return [
+        checks.Error(
+            f"SEO_SUITE['HEADLESS_FIELDS'] names keys that are unknown or never exposed: "
+            f"{', '.join(map(repr, bad))}. They are left out.",
+            hint=hint + " extra_head holds HTML and is never exposed.",
+            id="seo_suite.E045",
+        )
+    ]
+
+
+# --- indexing control (E030-E034, W030-W036, I030): seo_suite/indexing_checks.py ---
+from .indexing_checks import (  # noqa: E402
+    check_ai_crawler_data,
+    check_indexing_guard_config,
+    check_indexing_guard_deploy,
+    check_indexing_guard_types,
+    check_robots_header_config,
+    check_robots_header_settings,
+    check_robots_values,
+    check_verification,
+)
+
+# --- purging tables that grow (E010, E011, W010, W011): seo_suite/maintenance_checks.py ---
+from .maintenance_checks import check_purge_settings, check_purge_targets  # noqa: E402
+
+# --- sitemaps (E040, E041, E042, E048, W040): seo_suite/sitemaps/checks.py ---
+# isort: split
+from .sitemaps.checks import check_sitemap_settings, check_sitemaps  # noqa: E402
+
+# --- hidden sitemaps (E046, E047, W046, W047, W048, W049): seo_suite/sitemaps/checks.py ---
+# isort: split
+from .sitemaps.checks import check_hidden_robots, check_hidden_sitemaps  # noqa: E402
+
+# --- hidden sitemaps in robots.txt (W037, W038): seo_suite/sitemaps/robots_checks.py ---
+# isort: split
+from .sitemaps.robots_checks import check_hidden_sitemap_lines, check_robots_public_index  # noqa: E402
+
+# --- news sitemaps (W041, W042, W045): seo_suite/sitemaps/checks.py ---
+# isort: split
+from .sitemaps.checks import check_news_sitemaps  # noqa: E402
+
+# --- IndexNow (E043, E044, W043, W044): seo_suite/indexnow/checks.py ---
+# isort: split
+from .indexnow.checks import check_indexnow_config, check_indexnow_settings  # noqa: E402
+
+# --- seo_check (E050, W050): seo_suite/checking/checks.py ---
+# isort: split
+from .checking.checks import check_seo_check_settings  # noqa: E402
 
 ALL_CHECKS = (
     check_resolver_class,
@@ -327,10 +442,63 @@ ALL_CHECKS = (
     check_context_processor,
     check_unknown_settings,
     check_default_schema_profiles,
+    check_indexing_guard_types,
+    check_indexing_guard_config,
+    check_robots_values,
+    check_headless_fields,
+    # X-Robots-Tag header
+    check_robots_header_settings,
+    check_robots_header_config,
+    # AI crawler presets
+    check_ai_crawler_data,
+    # site-verification meta tags
+    check_verification,
+    # purging tables that grow
+    check_purge_settings,
+    check_purge_targets,
+    # sitemaps
+    check_sitemaps,
+    check_sitemap_settings,
+    # hidden sitemaps
+    check_hidden_sitemaps,
+    check_hidden_robots,
+    check_hidden_sitemap_lines,
+    check_robots_public_index,
+    # IndexNow
+    check_indexnow_settings,
+    check_indexnow_config,
+    # news sitemaps
+    check_news_sitemaps,
+    # seo_check
+    check_seo_check_settings,
 )
+
+
+# --- 404 log (its other checks live in seo_suite.contrib.redirects.checks) ---
+def check_not_found_log_app(app_configs=None, **kwargs) -> list[checks.CheckMessage]:
+    """W023: the 404 log is switched on but the app that holds it is missing, so nothing is logged."""
+    from django.apps import apps
+
+    if _raw("NOT_FOUND_LOG") is not True or apps.is_installed("seo_suite.contrib.redirects"):
+        return []
+    return [
+        checks.Warning(
+            "SEO_SUITE['NOT_FOUND_LOG'] is on, but seo_suite.contrib.redirects is not installed, so no 404 is logged.",
+            hint="Add 'seo_suite.contrib.redirects' to INSTALLED_APPS and its middleware to MIDDLEWARE, then migrate.",
+            id="seo_suite.W023",
+        )
+    ]
+
+
+ALL_CHECKS += (check_not_found_log_app,)
+
+#: Checks that run only under ``manage.py check --deploy``.
+DEPLOY_CHECKS = (check_indexing_guard_deploy,)
 
 
 def register_checks() -> None:
     """Register every check under the ``seo_suite`` tag (called from ``AppConfig.ready``)."""
     for check in ALL_CHECKS:
         checks.register(check, TAG)
+    for check in DEPLOY_CHECKS:
+        checks.register(check, TAG, deploy=True)

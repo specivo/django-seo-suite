@@ -27,8 +27,12 @@ def _run():
 
 
 class TestValidConfiguration:
-    def test_test_settings_produce_no_messages(self):
+    def test_test_settings_produce_no_messages(self, monkeypatch):
         # Runs in every CI variant (sites on, contrib off, extension app on).
+        # AI crawler presets: pin "today" to the data review so I030 does not appear a year later.
+        from seo_suite import ai_crawlers
+
+        monkeypatch.setattr(ai_crawlers, "_today", lambda: ai_crawlers.presets().reviewed)
         assert _run() == []
 
     def test_all_checks_registered_under_tag(self):
@@ -223,3 +227,190 @@ class TestNeverRaises:
         with override_settings(SEO_SUITE=seo_suite):
             for check in seo_checks.ALL_CHECKS:
                 check()
+
+
+class TestIndexingGuard:
+    """E030, W030 (deploy only), W031, W032: the non-production indexing guard."""
+
+    _MIDDLEWARE = ["seo_suite.middleware.RobotsTagMiddleware"]
+
+    @pytest.mark.parametrize(
+        "conf",
+        [
+            {"INDEXING_GUARD": "True"},
+            {"INDEXING_GUARD": 1},
+            {"INDEXING_GUARD_ROBOTS_TXT": "no"},
+            {"INDEXING_GUARD_HOSTS": "staging.example.com"},
+            {"INDEXING_GUARD_HOSTS": ["staging.example.com", None]},
+            {"INDEXING_GUARD_HOSTS": [""]},
+        ],
+    )
+    def test_wrong_type(self, conf):
+        with override_settings(SEO_SUITE=conf):
+            assert _ids(seo_checks.check_indexing_guard_types()) == ["seo_suite.E030"]
+            assert "seo_suite.E030" in _ids(_run())
+
+    def test_valid_types(self):
+        for hosts in (["a.example"], ("a.example",), {"a.example"}, []):
+            conf = {"INDEXING_GUARD": True, "INDEXING_GUARD_HOSTS": hosts, "INDEXING_GUARD_ROBOTS_TXT": False}
+            with override_settings(SEO_SUITE=conf):
+                assert seo_checks.check_indexing_guard_types() == []
+
+    def test_guard_on_warns_only_under_deploy(self):
+        with override_settings(SEO_SUITE={"INDEXING_GUARD": True}, MIDDLEWARE=self._MIDDLEWARE):
+            assert "seo_suite.W030" not in _ids(_run())
+            deploy = checks.run_checks(tags=[seo_checks.TAG], include_deployment_checks=True)
+        assert "seo_suite.W030" in _ids(deploy)
+
+    def test_host_mode_no_deploy_warning(self):
+        # Host mode runs with the guard on in production by design; unlisted hosts are never blocked.
+        conf = {"INDEXING_GUARD": True, "INDEXING_GUARD_HOSTS": ["staging.example.com"]}
+        with override_settings(SEO_SUITE=conf, MIDDLEWARE=self._MIDDLEWARE):
+            deploy = checks.run_checks(tags=[seo_checks.TAG], include_deployment_checks=True)
+        assert "seo_suite.W030" not in _ids(deploy)
+
+    def test_guard_off_no_deploy_warning(self):
+        deploy = checks.run_checks(tags=[seo_checks.TAG], include_deployment_checks=True)
+        assert "seo_suite.W030" not in _ids(deploy)
+
+    def test_deploy_check_registered(self):
+        registered = checks.registry.registry.get_checks(include_deployment_checks=True)
+        assert seo_checks.check_indexing_guard_deploy in registered
+        assert seo_checks.check_indexing_guard_deploy not in checks.registry.registry.get_checks()
+
+    def test_hosts_without_guard(self):
+        with override_settings(SEO_SUITE={"INDEXING_GUARD_HOSTS": ["staging.example.com"]}):
+            assert _ids(seo_checks.check_indexing_guard_config()) == ["seo_suite.W031"]
+
+    def test_guard_without_middleware(self):
+        with override_settings(SEO_SUITE={"INDEXING_GUARD": True}, MIDDLEWARE=[]):
+            assert _ids(seo_checks.check_indexing_guard_config()) == ["seo_suite.W032"]
+
+    def test_guard_with_middleware(self):
+        with override_settings(SEO_SUITE={"INDEXING_GUARD": True}, MIDDLEWARE=self._MIDDLEWARE):
+            assert seo_checks.check_indexing_guard_config() == []
+
+    def test_middleware_subclass_counts(self):
+        middleware = ["tests.test_checks.CustomRobotsTagMiddleware", "nope.Missing"]
+        with override_settings(SEO_SUITE={"INDEXING_GUARD": True}, MIDDLEWARE=middleware):
+            assert seo_checks.check_indexing_guard_config() == []
+
+    def test_malformed_values_never_raise(self):
+        conf = {"INDEXING_GUARD": True, "INDEXING_GUARD_HOSTS": 5, "INDEXING_GUARD_ROBOTS_TXT": None}
+        with override_settings(SEO_SUITE=conf, MIDDLEWARE=["nope.Missing"]):
+            for check in (*seo_checks.ALL_CHECKS, *seo_checks.DEPLOY_CHECKS):
+                check()
+
+
+def _custom_robots_tag_middleware():
+    from seo_suite.middleware import RobotsTagMiddleware
+
+    class CustomRobotsTagMiddleware(RobotsTagMiddleware):
+        pass
+
+    return CustomRobotsTagMiddleware
+
+
+CustomRobotsTagMiddleware = _custom_robots_tag_middleware()
+
+
+# --- purging tables that grow (E010, E011, W010) ---
+
+
+class TestPurgeSettings:
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {"PURGE_BATCH_SIZE": 0},
+            {"PURGE_BATCH_SIZE": "500"},
+            {"PURGE_BATCH_SIZE": True},
+            {"PURGE_SLEEP": -0.1},
+            {"PURGE_SLEEP": "0.1"},
+            {"PURGE_ADMIN_MAX_SECONDS": 0},
+            {"PURGE_ADMIN_MAX_SECONDS": None},
+        ],
+    )
+    def test_bad_values(self, settings):
+        with override_settings(SEO_SUITE=settings):
+            messages = seo_checks.check_purge_settings()
+        assert _ids(messages) == ["seo_suite.E010"]
+        assert next(iter(settings)) in messages[0].msg
+
+    @pytest.mark.parametrize(
+        "settings",
+        [{}, {"PURGE_BATCH_SIZE": 2000, "PURGE_SLEEP": 0, "PURGE_ADMIN_MAX_SECONDS": 2.5}, {"PURGE_SLEEP": None}],
+    )
+    def test_good_values(self, settings):
+        with override_settings(SEO_SUITE=settings):
+            assert seo_checks.check_purge_settings() == []
+
+
+class TestPurgeTargets:
+    @pytest.fixture
+    def register(self):
+        from seo_suite.maintenance import PurgeTarget, purge_registry
+
+        def register(**kwargs):
+            from tests.testapp.models import PerfRecord
+
+            return purge_registry.register(PurgeTarget("log", PerfRecord, **kwargs))
+
+        return register
+
+    def test_no_targets_no_messages(self):
+        assert seo_checks.check_purge_targets() == []
+
+    @pytest.mark.parametrize("kwargs", [{"retention": 30}, {"row_cap": 50_000}, {"retention": 7, "row_cap": 10}])
+    def test_bounded_target(self, register, kwargs):
+        register(age_field="last_seen", **kwargs)
+        assert seo_checks.check_purge_targets() == []
+
+    @pytest.mark.parametrize("kwargs", [{}, {"retention": 0}, {"retention": "UNSET_KEY", "row_cap": None}])
+    def test_unbounded_target_warns(self, register, kwargs):
+        register(age_field="last_seen", **kwargs)
+        messages = seo_checks.check_purge_targets()
+        assert _ids(messages) == ["seo_suite.W010"]
+        assert "'log'" in messages[0].msg
+
+    def test_retention_from_a_setting(self, register):
+        register(age_field="last_seen", retention="LOG_DAYS")
+        with override_settings(SEO_SUITE={"LOG_DAYS": "30"}):
+            assert _ids(seo_checks.check_purge_targets()) == ["seo_suite.E011"]
+        with override_settings(SEO_SUITE={"LOG_DAYS": 30}):
+            assert seo_checks.check_purge_targets() == []
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"age_field": "last_seen", "retention": -1},
+            {"age_field": "last_seen", "row_cap": 2.5},
+            {"age_field": "path", "retention": 3},
+            {"age_field": "missing", "retention": 3},
+            {"age_field": "last_seen", "retention": lambda: 1 / 0},
+        ],
+    )
+    def test_unusable_target_is_an_error(self, register, kwargs):
+        register(**kwargs)
+        assert _ids(seo_checks.check_purge_targets()) == ["seo_suite.E011"]
+
+    def test_reported_through_run_checks(self, register):
+        register()
+        assert "seo_suite.W010" in _ids(_run())
+
+
+class TestPurgeAgeFieldIndex:
+    def test_unindexed_age_field_warns(self):
+        from seo_suite.maintenance import PurgeTarget, purge_registry
+        from tests.testapp.models import PerfRecord
+
+        purge_registry.register(PurgeTarget("log", PerfRecord, age_field="first_seen", retention=30))
+        messages = seo_checks.check_purge_targets()
+        assert _ids(messages) == ["seo_suite.W011"]
+        assert "first_seen" in messages[0].msg
+
+    def test_indexed_age_field(self):
+        from seo_suite.maintenance import PurgeTarget, purge_registry
+        from tests.testapp.models import PurgeEvent
+
+        purge_registry.register(PurgeTarget("events", PurgeEvent, age_field="day", row_cap=10))
+        assert seo_checks.check_purge_targets() == []

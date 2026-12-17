@@ -6,6 +6,327 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+Technical SEO in one release: redirects and a 404 log, indexing control,
+sitemap indexes with images, video and news, IndexNow, metadata for headless
+frontends, and `seo_check`, a command that checks a site's SEO output.
+Everything new is off until you configure it: installing or upgrading changes
+no existing response, apart from the points listed under "Upgrade notes".
+
+### Upgrade notes
+
+Read these before upgrading from 0.4.0.
+
+- **Breaking: Django 5.2 or later and Python 3.11 or later are required.**
+  Django 4.2 and Python 3.10 are no longer supported. Each release supports the
+  newest Django release; a Django version is dropped when the Django project
+  ends its support.
+- **Breaking: the view decorator `robots_tag` is now `x_robots_tag`** (in
+  `seo_suite.decorators` and `seo_suite.extension`). There is no alias: update
+  imports and `@robots_tag(...)` uses.
+- **Breaking: cache invalidation is connected only to SEO models.** The
+  `post_save`/`post_delete` receivers are now connected only to models that use
+  `SeoModelMixin` and to models listed in `OBJECT_MODELS`, no longer to every
+  model, so other models get Django's fast delete back. If a cached page
+  depends on another model (for example a provider that reads a related model),
+  send the signal from that model's `post_save`/`post_delete` yourself:
+
+  ```python
+  from seo_suite.extension import seo_cache_invalidate
+
+  seo_cache_invalidate.send(sender=None, instance=affected_object)
+  # or: seo_cache_invalidate.send(sender=None, identity="app_label.model_name:pk")
+  ```
+
+  Code that disconnected the receivers with
+  `post_save.disconnect(dispatch_uid="seo_suite_invalidate_post_save")` and no
+  sender no longer matches: they are connected per sender now.
+- **Run `migrate`.** Stop the processes that write the SEO tables while it runs.
+  - **New core table `Preference`** (`seo_suite.0005_preference`), behind the
+    new admin page "SEO Suite preferences". With no row saved, every value
+    comes from `SEO_SUITE` as before.
+  - **`site_scope` columns** on `RobotsTxt`, `SeoPath` and `SeoObject`
+    (`seo_suite` `0003_robots_site_scope` and
+    `0004_robots_site_scope_constraints`; `seo_suite_seopath` and
+    `seo_suite_seoobject` `0003_site_scope` and `0004_site_scope_constraints`),
+    so MySQL and MariaDB enforce the all-sites uniqueness rules too. `0003` adds
+    and fills the column in batches and always succeeds. `0004` first checks the
+    data: if there are duplicate all-sites rows (possible on MySQL and MariaDB,
+    where the 0.4.0 constraints were never created) or rows with site ID 0, it
+    stops, lists them with their ids, and changes nothing. The site keeps
+    working meanwhile. Fix the rows and run `migrate` again:
+    - robots.txt: `RobotsTxt.objects.filter(pk=<id>).update(version=<unused number>)`,
+      `update(site_id=None)` for a row with site ID 0, or delete surplus
+      inactive versions;
+    - path and object rules: delete the surplus rows in the admin, and give
+      rows with site ID 0 a real site or none.
+
+    Site ID 0 is no longer accepted. Code that writes these tables with raw SQL
+    must set `site_scope` too. The check constraint is enforced from MySQL
+    8.0.16; older 8.0 servers ignore it and Django reports `models.W027`.
+    Upgrading straight from 0.3.0: run `migrate` with 0.4.x installed first.
+  - **`pin_digest` columns** (`seo_suite_seopath` and `seo_suite_seoobject`
+    `0005_pin_digest`), used by `seo_pin`.
+  - The new optional apps bring their own migrations when you install them:
+    `seo_suite.contrib.redirects` (`0001_initial`, `0002_not_found_path`,
+    `0003_redirect_import`) and `seo_suite.contrib.indexnow` (`0001_initial`).
+- **Run `collectstatic`.** The robots.txt admin form uses a new stylesheet
+  (`seo_suite/admin/ai_crawlers.css`). Package data now includes
+  `seo_suite/data/*.json` and `seo_suite/static/**/*.css`.
+- **Hidden sitemaps are removed from robots.txt.** With `SITEMAP_HIDDEN` set,
+  the served robots.txt drops every line that names a hidden sitemap path,
+  whatever its key (`Sitemap`, `Allow`/`Disallow`, comments), including
+  versions saved before the setting, rollbacks, `ROBOTS_TXT_FALLBACK`,
+  `ROBOTS_SITEMAP_URLS` and cached copies. Sites without `SITEMAP_HIDDEN` get a
+  byte-identical robots.txt. Code that calls `get_sitemaps()` to list every
+  section must pass `include_hidden=True` once sections are hidden.
+- **IndexNow pauses 1 second between requests by default.** `seo_indexnow
+  submit` and `send` now wait `INDEXNOW["REQUEST_PAUSE"]` (1.0 s) between two
+  requests of a run. Set it to `0` for the old behaviour. A pause that would
+  pass `--max-seconds` stops the run with exit code 2 instead.
+- **Sitemap paging: a URL can move to a later page.** `SeoSitemap` now cuts a
+  section into pages before it drops excluded items (noindex, `include_item()`,
+  `SITEMAP_EXCLUDE`, cross-host canonicals when enabled); 0.4.0 resolved every
+  item of the section on every page request. Only sections larger than one page
+  (`limit`, 50,000 by default) that have excluded items are affected: a URL can
+  move to a later `?p=`, a page can list fewer URLs (or none), and the index can
+  list one more page. The set of URLs, their order and robots.txt are
+  unchanged, and no URL is removed. With i18n, a page holds
+  `limit // number of languages` items. To avoid it, keep sections under
+  `limit`.
+- **`seo_check` checks JSON-LD by default.** The 15 new `jsonld.*` rules are on,
+  so a deploy gate that runs `seo_check --fail-on error` can start failing on
+  pages with broken structured data (a relative image URL, a `Product` without
+  `name`). While you fix the data, turn them off with
+  `SEO_SUITE["CHECKS"]["RULES"] = {"jsonld": "off"}` (or per rule, for example
+  `{"jsonld.required": "off"}`), or raise `--fail-on`. The `SeoPath` and
+  `SeoObject` admins also refuse to save structurally broken `extra_jsonld` in
+  new or changed items (invalid JSON, no `@type`, a relative URL, too deep).
+- **The admin refuses malformed robots directives.** A `SeoPath`/`SeoObject` row
+  saved earlier with an unknown or malformed robots token (for example
+  `googlebot: noindex`) must be corrected before it can be saved again; the
+  robots guide has a shell snippet that lists such rows. A settings `robots`
+  value with `noarchive`, `nocache` or an unknown directive now raises
+  `seo_suite.W033`; silence it if another crawler needs the directive.
+- **Custom resolvers.** A `RESOLVER_CLASS` that overrides `resolve()` itself
+  must call `seo_suite.guard.apply_indexing_guard(finalized, context)` after its
+  cache step and again after `dispatch_resolved()`, or the indexing guard does
+  not reach its pages; it should also call `finalized.normalise_robots()` after
+  `dispatch_resolved()`, as `BaseResolver.resolve()` does.
+- **Overridden templates.** A project that overrides `seo_suite/head.html` must
+  add `{% seo_verification %}` (or `{% include "seo_suite/_verification.html" %}`)
+  to get verification tags. A project that overrides `seo_suite/sitemap.xml`
+  needs the image, video and news loops of the package template to output them.
+- **Image and video URLs.** Signed, expiring URLs are never published in
+  sitemaps; with `DEBUG = True` they raise `UnstableImageURL` /
+  `UnstableVideoURL`. Detection now also covers video-platform tokens (Kaltura
+  `ks`, `jwt`, `access_token`, a JSON Web Token in `token`/`auth`/`bcov_auth`,
+  `sig`/`signature` with an expiry). International host names are written in
+  their `xn--` form. File-field images need a `MEDIA_URL` that starts with `/`
+  or is absolute.
+- **New system checks** can report configuration that was silent before. None
+  of them is an error on a plain install. The full list is on the installation
+  page.
+- **Cache keys.** Resolutions are cached under the concrete model's lower-case
+  label, so entries cached for proxy models (or app labels with capitals) under
+  the old key are no longer read and expire by `CACHE_TTL`. Listing a proxy in
+  `OBJECT_MODELS` now covers its concrete model and the other proxies too.
+- **Internal helpers removed:** `seo_suite.cache.get_robots` and `set_robots`
+  (never in `seo_suite.extension`) are replaced by `robots_body(site_id, compute)`.
+- **Middleware order.** To use the new middlewares, see "Middleware order" on
+  the installation page: `UpdateCacheMiddleware` first, then
+  `RobotsTagMiddleware`, `SecurityMiddleware`, WhiteNoise, `RedirectMiddleware`,
+  and `LocaleMiddleware`/`CommonMiddleware` below it. After changing an
+  `X-Robots-Tag` rule behind a CDN or the cache middleware, purge the cached
+  copies: they keep the header they were cached with.
+
+### Security
+
+- Redirect rules: regex rules are opt-in, need their own permission and pass a
+  strict backtracking check; an import refuses external hosts unless allowed,
+  dot segments and loops. Uploaded import files can go to a private storage
+  (`REDIRECTS_IMPORT_STORAGE`).
+- The 404 log never stores IP addresses, user agents, referrers or query
+  strings, and its writes are bounded per process.
+- Exported and error CSV files neutralise spreadsheet formulas in every cell.
+- Sitemaps never publish signed, expiring storage or CDN URLs.
+- `seo_check --links --external` refuses private, loopback, link-local and
+  reserved addresses, allows only http/https on ports 80 and 443, re-checks
+  every redirect and honours robots.txt. IndexNow posts only to a fixed set of
+  endpoints, follows no redirect and never logs the key.
+- `X-Robots-Tag` values are parsed and must be printable ASCII, so a value can
+  never add a second header.
+
+### Added
+
+- **Django 6.1** support (tested with Python 3.12 to 3.15), and **Python 3.15**
+  with Django 6.1.
+- **Redirect manager**, the optional app `seo_suite.contrib.redirects`:
+  - `RedirectMiddleware` answers 404 responses with 301, 302, 307, 308, 410 or
+    451 from rules kept in the admin. Rules can apply to one site or language
+    (a rule for `en` also answers `en-us`); regex rules are opt-in
+    (`REDIRECTS_REGEX`); approximate hit counts (`REDIRECTS_TRACK_HITS`);
+    loops and chains are refused on save. A response can opt out with
+    `seo_suite_no_redirect = True`.
+  - `manage.py seo_redirects check|flatten`; public `match()`,
+    `bulk_changes()` and `invalidate_redirects()`.
+  - **Automatic redirects** when an object's URL changes: `AutoRedirectMixin`
+    (`seo_redirect_fields`, optional `seo_is_live()` and
+    `seo_redirect_site_id()`) or `register_auto_redirects()` for third-party
+    models. A 301 from the old path is written after commit, chains collapse,
+    moving back never leaves a loop, and hand-written rules are kept.
+    `record_url_change()` and `auto_redirects_disabled()` cover bulk updates.
+  - **404 log** (`NOT_FOUND_LOG`, off by default): one row per site and path
+    with hits, first and last seen, counted only for GET/HEAD 404s no rule
+    handled. Scanner probes are skipped (`NOT_FOUND_LOG_IGNORE`,
+    `DEFAULT_NOT_FOUND_IGNORE`); writes are throttled and capped
+    (`NOT_FOUND_LOG_MAX_ROWS`, 50,000). At the cap, paths with one hit unseen
+    for 7 days are evicted first; new paths are dropped only while it is still
+    full. Retention `NOT_FOUND_LOG_RETENTION_DAYS` (90), purged by
+    `seo_purge notfound`, the admin actions, or in-request pruning
+    (`NOT_FOUND_LOG_PRUNE_IN_REQUEST`) on hosts without cron. In the admin,
+    rows become redirects or are marked ignored.
+  - **Import and export** of redirect rules as CSV or JSON Lines:
+    `seo_export redirects` and `seo_import redirects FILE` (`--dry-run`,
+    `--mode merge|replace`, `--overwrite`, `--allow-external-hosts`,
+    `--site-map`, `--max-seconds`, `--restart`, `--start-row`, `--errors`).
+    A broken file imports nothing; a stopped run continues where it stopped.
+    Admin Import (in 10-second slices) and Export buttons.
+  - System checks `E020`–`E023`, `W020`–`W023`.
+- **Non-production indexing guard** (`INDEXING_GUARD`, `INDEXING_GUARD_HOSTS`,
+  `INDEXING_GUARD_ROBOTS_TXT`): every page's robots meta becomes
+  `noindex, nofollow`, `RobotsTagMiddleware` sends `X-Robots-Tag: noindex,
+  nofollow` on every response, `/robots.txt` serves `Disallow: /`, sitemaps
+  list no URLs and the admin shows a warning. `indexing_blocked()` and
+  `apply_indexing_guard()` in `seo_suite.extension`. Checks `E030`,
+  `W030`–`W032`.
+- **`X-Robots-Tag` headers** from `RobotsTagMiddleware`: path rules
+  (`ROBOTS_HEADER_RULES`, optionally by content type), the page's own robots
+  value (`ROBOTS_HEADER_FROM_METADATA`), and the `x_robots_tag(value)`
+  decorator and `set_robots_header(response, value)`, which work without the
+  middleware. An application's own header is never replaced. Checks `E032`,
+  `W034`–`W036`.
+- **Structured robots directives**: `RobotsDirectives` (`parse()`,
+  `from_value()`, `serialise()`, `validate()`, `|` for the restrictive
+  combine) and `is_noindex()` in `seo_suite.robots` and `seo_suite.extension`.
+  `robots` accepts a string, a dict or a `RobotsDirectives`.
+  `FinalizedSeoMetadata.robots_directives` and `.normalise_robots()`.
+  `RobotsDirectivesField`, a structured robots editor used by the `SeoPath` and
+  `SeoObject` admins. Setting `ROBOTS_NORMALISE` writes stored strings
+  normalised (off by default: strings render as stored). Checks `E031`, `W033`.
+- **AI crawler presets** in the robots.txt admin: 11 crawlers from OpenAI,
+  Anthropic, Google, Apple, Perplexity and Common Crawl in three groups
+  (training, AI search, user fetches), written into a managed block; presets
+  only block and an upgrade never ticks one. `seo_robots_presets
+  --list|--check|--refresh`. `seo_suite.robots_match`, an RFC 9309 robots.txt
+  parser and matcher. Checks `E033`, `I030`.
+- **Site-verification meta tags** (`VERIFICATION`, per site): Google Search
+  Console, Bing Webmaster Tools, Yandex Webmaster and any other service under
+  `other`, rendered in `{% seo_head %}` and the new `{% seo_verification %}`
+  tag. Tokens up to 256 characters. `verification_tags()` in
+  `seo_suite.extension`. Check `E034`.
+- **Sitemap indexes** served by `seo_suite.sitemaps.urls` (sections discovered
+  or listed in `SITEMAPS`), the `seo_sitemap build` command (atomic static
+  files, gzip), explicit exclusions (noindex pages, `SITEMAP_EXCLUDE`),
+  `SITEMAP_CACHE_TTL`, `SITEMAP_PAGE_SIZE`, keyset paging, and opt-in
+  `SeoSitemap` attributes `exclude_cross_host_canonical`, `lastmod_cleanup`
+  and `location_cleanup`. `Provider.prefetch()` and `Context.prefetched()` for
+  batched provider queries. Checks `E040`–`E042`, `E048`, `W040`.
+- **Image, video and news sitemaps**: `image_fields` / `images(item)`
+  (`SitemapImage`), `videos(item)` (`SitemapVideo`), and the `NewsSitemap`
+  section type (`SitemapNews`, `google_news_language()`; title source
+  `NEWS_TITLE_SOURCE`, `NEWS_TITLE_FIELD`, `NewsSitemap.news_title_fields`).
+  Checks `W041`, `W042`, `W045`.
+- **Hidden sitemaps** (`SITEMAP_HIDDEN`): chosen sections served only at a
+  secret folder or file names, with their own index, for search consoles;
+  optional `verify_crawlers` (reverse and forward DNS of Googlebot and
+  Bingbot). `seo_sitemap secret`, `seo_sitemap build --hidden`. This is
+  obscurity, not access control. Checks `E046`, `E047`, `W037`, `W038`,
+  `W046`–`W049`.
+- **`seo_sitemap explain URL`** says why a URL is in or out of the sitemap, and
+  **`seo_sitemap coverage`** counts every section's URLs by status. Admin page
+  "Explain a sitemap URL".
+- **IndexNow** (`INDEXNOW`, off until a key is set): the key file at
+  `/<KEY>.txt`, `seo_indexnow genkey|submit|send|status`, and the optional queue
+  app `seo_suite.contrib.indexnow` that queues saves and deletes of public
+  sitemap items after commit for `send` from cron. Only public sitemap URLs on
+  your own host are sent. `BATCH_SIZE` (10,000), `REQUEST_PAUSE` (1.0 s),
+  `MAX_REQUESTS_PER_RUN`; retries with backoff on 429, 5xx and timeouts.
+  Checks `E043`, `E044`, `W043`, `W044`.
+- **Headless frontends**: `seo_suite.headless.to_data()` (JSON-safe resolved
+  metadata, schema version 1), `resolve_data()`, the opt-in `SeoMetadataView`
+  JSON endpoint and the view hook `get_seo_headless_object()`. Setting
+  `HEADLESS_FIELDS`, check `E045`.
+- **`seo_check`** finds technical SEO mistakes in rendered pages (status codes,
+  titles and descriptions, canonicals, robots, hreflang, sitemap coverage, the
+  Site domain, the indexing guard), in-process, from resolved metadata
+  (`--mode resolve`) or over HTTP (`--base-url`); sampling, resumable runs,
+  JSON Lines/CSV output and `--fail-on` for deploy gates. Settings in `CHECKS`.
+  Extensions add rules through `Rule`, `Finding`, `Page` and `rule_registry`.
+  Checks `E050`, `W050`.
+  - **Local JSON-LD validation**: `seo_suite.schema.validate_jsonld()`, 15
+    `jsonld.*` rules, `seo_suite.testing.assert_valid_jsonld()`, save-time
+    checks of `extra_jsonld`, and `jsonld_required`/`jsonld_recommended`/
+    `jsonld_url_fields`/`jsonld_date_fields` on `SchemaProfile`.
+  - **Link checker** (`--links`, opt-in): broken and redirected links, images
+    and `srcset` candidates, each target checked once; `--external` through an
+    SSRF guard. Thirteen `links.*` rules; `CHECKS` keys `EXTERNAL_HOSTS` and
+    `USER_AGENT`.
+- **Adoption tools**: `seo_snapshot` records what every URL emits,
+  `seo_compare` diffs two snapshots or crawl exports by URL pattern and can gate
+  a deploy, and `seo_pin` writes the old values of changed URLs as path or
+  object rules. `seo_suite.htmlpage` is public.
+- **Admin preferences**: the "SEO Suite preferences" page changes selected
+  settings without a deploy (IndexNow pacing, the news title source); a saved
+  value wins over `SEO_SUITE` unless the key is in `LOCKED_PREFERENCES`.
+  Changes are logged and sent as `preference_changed`. Extensions register
+  their own with `seo_suite.preferences.register()`. Checks `E018`, `E019`,
+  `W018`, `W019`.
+- **Batched purging**: `seo_purge` (`--older-than`, `--retention`, `--all`,
+  `--over-cap`, `--list`, `--dry-run`, `--batch-size`, `--sleep`,
+  `--max-seconds`; exit code 2 when work is left), `delete_in_batches()`,
+  `PurgeResult`, the purge target registry (`PurgeTarget` with `evictable=`,
+  `after_purge=`, `over_cap()`, `is_full()`), `PurgeActionsMixin`, and settings
+  `PURGE_BATCH_SIZE`, `PURGE_SLEEP`, `PURGE_ADMIN_MAX_SECONDS`. Checks `E010`,
+  `E011`, `W010`, `W011`.
+- `seo_suite.htmlpage.JsonLdBlock` gains `text` and `error`.
+
+### Changed
+
+- The package's PyPI "Homepage" link points to
+  <https://specivo.io/django-seo-suite/>; the GitHub repository is listed as
+  "Repository".
+- A redirect rule saved in the admin is no longer marked as created
+  automatically, so automatic redirects never change or delete it.
+- `get_sitemaps()` and `get_sitemap_classes()` leave hidden sections out unless
+  `include_hidden=True`; `bounds_key()` takes an optional `variant`. A static
+  sitemap build directory holds a `.seo_suite_sitemaps` marker file.
+- The robots.txt add form refuses content that names a hidden sitemap path,
+  also when encoded twice, in another letter case or in a query.
+- `W006` and `E003` also cover `SITEMAP_CACHE_TTL`.
+- The test suite runs on file-based SQLite (DELETE and WAL), PostgreSQL, MySQL
+  and MariaDB (`scripts/test-databases.sh`), and CI has a MySQL 8.4 job.
+  Local performance tests live in `tests/perf/`.
+
+### Fixed
+
+- On MySQL and MariaDB the database now enforces the all-sites uniqueness of
+  robots.txt version numbers, `SeoPath` rules and `SeoObject` rules (see the
+  `site_scope` migrations above).
+- Cached metadata is invalidated across proxy models and multi-table
+  inheritance, and `OBJECT_MODELS` is matched by concrete model. A cache error
+  while invalidating after commit is logged instead of raised after a
+  successful save.
+- Pages keep working when the cache backend is down: a cache error while a
+  page renders is logged (at most once a minute per process) and the request is
+  served uncached; `/robots.txt` is read from the database. A robots.txt
+  version activated during a request can no longer leave the old body cached.
+- A bad `OBJECT_MODELS` value no longer raises `TypeError` on saves; check
+  `E004` still reports it.
+- Saving or deleting any model in a project no longer disables Django's fast
+  delete (see the upgrade note on cache invalidation).
+
 ## [0.4.0] - 2026-12-15
 
 A correctness and hardening release: caching, multi-host and multi-site
@@ -348,7 +669,8 @@ Initial release.
 
 - Django 4.2+ and Python 3.10+. The only hard dependency is Django.
 
-[Unreleased]: https://github.com/specivo/django-seo-suite/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/specivo/django-seo-suite/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/specivo/django-seo-suite/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/specivo/django-seo-suite/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/specivo/django-seo-suite/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/specivo/django-seo-suite/compare/v0.1.1...v0.2.0

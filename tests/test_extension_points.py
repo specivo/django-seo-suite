@@ -70,9 +70,7 @@ class TestRendererInjection:
         from django.template import Context as TplContext
         from django.template import Template
 
-        out = Template("{% load seo_suite %}{% seo_extra_head %}").render(
-            TplContext({"request": rf.get("/")})
-        )
+        out = Template("{% load seo_suite %}{% seo_extra_head %}").render(TplContext({"request": rf.get("/")}))
         assert '<meta name="x" content="1">' in out
 
 
@@ -88,9 +86,7 @@ class TestSeoHeadRenderingSignal:
             from django.template import Context as TplContext
             from django.template import Template
 
-            out = Template("{% load seo_suite %}{% seo_extra_head %}").render(
-                TplContext({"request": rf.get("/")})
-            )
+            out = Template("{% load seo_suite %}{% seo_extra_head %}").render(TplContext({"request": rf.get("/")}))
             assert '<meta name="sig" content="1">' in out
         finally:
             seo_head_rendering.disconnect(dispatch_uid="probe_sig")
@@ -177,15 +173,25 @@ class TestInstallAndGo:
 
         assert "pro:Demo" in schema_registry
 
+    def test_pro_profile_validation_attributes_are_honoured(self):
+        from seo_suite.providers import Context
+        from seo_suite.schema import build_profiles, validate_jsonld
+
+        (block,) = build_profiles(["pro:Recipe"], None, Context(path="/"))
+        assert validate_jsonld(block) == []
+        broken = {"@context": "https://schema.org", "@type": "Recipe", "name": "x", "image": "/soup.png",
+                  "datePublished": "May 7"}  # fmt: skip
+        found = {(f.rule_id, f.path) for f in validate_jsonld(broken)}
+        assert found == {("jsonld.required", "$.recipeIngredient"), ("jsonld.url", "$.image"),
+                         ("jsonld.date", "$.datePublished")}  # fmt: skip
+
     def test_pro_renderer_and_signal(self):
         from django.template import Context as TplContext
         from django.template import Template
 
         from tests.fakepro import seo_extensions
 
-        out = Template("{% load seo_suite %}{% seo_head %}").render(
-            TplContext({"request": rf.get("/")})
-        )
+        out = Template("{% load seo_suite %}{% seo_head %}").render(TplContext({"request": rf.get("/")}))
         assert 'name="pro-verify"' in out
         assert seo_extensions.EVENTS["resolved"] >= 1
 
@@ -326,6 +332,8 @@ class TestImportSurface:
             "AbstractSeoPath",
             "AbstractSeoObject",
             "autodiscover_extensions",
+            "indexing_blocked",
+            "apply_indexing_guard",
         }
         assert expected <= set(ext.__all__)
         for name in ext.__all__:
