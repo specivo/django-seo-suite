@@ -95,12 +95,12 @@ class SeoMetadata:
     meta_keywords: Any = UNSET
     robots: Any = UNSET
     canonical_url: Any = UNSET
-    hreflang: Any = UNSET          # list[HreflangAlt]
-    og: Any = UNSET                # dict[str, str]
-    twitter: Any = UNSET           # dict[str, str]
-    og_image: Any = UNSET          # str (url); folded into og/twitter on finalize
-    jsonld: Any = UNSET            # list[dict]
-    extra_head: Any = UNSET        # list[str | SafeString]
+    hreflang: Any = UNSET  # list[HreflangAlt]
+    og: Any = UNSET  # dict[str, str]
+    twitter: Any = UNSET  # dict[str, str]
+    og_image: Any = UNSET  # str (url); folded into og/twitter on finalize
+    jsonld: Any = UNSET  # list[dict]
+    extra_head: Any = UNSET  # list[str | SafeString]
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -128,9 +128,7 @@ class SeoMetadata:
         same layer that sets its own ``image`` key keeps that key. An explicit
         empty is written as ``None``, which clears the image.
         """
-        merged = {
-            f.name: _merge_field(f.name, getattr(lower, f.name), getattr(higher, f.name)) for f in fields(cls)
-        }
+        merged = {f.name: _merge_field(f.name, getattr(lower, f.name), getattr(higher, f.name)) for f in fields(cls)}
         _apply_og_image(merged, higher)
         return cls(**merged)
 

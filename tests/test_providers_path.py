@@ -104,9 +104,7 @@ class TestProviderRegisteredAtStartup:
 class TestRuleEditsInvalidateCache:
     CACHE_ON = {"CACHE_TTL": 300}
 
-    def test_saving_and_deleting_a_rule_changes_the_next_resolution(
-        self, SeoPath, django_capture_on_commit_callbacks
-    ):
+    def test_saving_and_deleting_a_rule_changes_the_next_resolution(self, SeoPath, django_capture_on_commit_callbacks):
         from django.test import override_settings
 
         from tests.testapp.models import Page

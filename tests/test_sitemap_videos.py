@@ -103,9 +103,7 @@ class TestUnchangedWithoutVideos:
     """Installing the version with video entries changes no sitemap of a site that defines no videos."""
 
     def _urls(self):
-        Article.objects.create(
-            title="A", slug="a", updated_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
-        )
+        Article.objects.create(title="A", slug="a", updated_at=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC))
         sitemap = _sitemap(
             Article.objects.all,
             images=lambda self, item: ["/a.jpg"],

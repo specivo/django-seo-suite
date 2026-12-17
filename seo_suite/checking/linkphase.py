@@ -439,4 +439,3 @@ def _file_exists(name: str, kind: str) -> bool | None:
 
         return finders.find(name) is not None
     return stored
-

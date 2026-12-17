@@ -70,9 +70,7 @@ class TestRendererInjection:
         from django.template import Context as TplContext
         from django.template import Template
 
-        out = Template("{% load seo_suite %}{% seo_extra_head %}").render(
-            TplContext({"request": rf.get("/")})
-        )
+        out = Template("{% load seo_suite %}{% seo_extra_head %}").render(TplContext({"request": rf.get("/")}))
         assert '<meta name="x" content="1">' in out
 
 
@@ -88,9 +86,7 @@ class TestSeoHeadRenderingSignal:
             from django.template import Context as TplContext
             from django.template import Template
 
-            out = Template("{% load seo_suite %}{% seo_extra_head %}").render(
-                TplContext({"request": rf.get("/")})
-            )
+            out = Template("{% load seo_suite %}{% seo_extra_head %}").render(TplContext({"request": rf.get("/")}))
             assert '<meta name="sig" content="1">' in out
         finally:
             seo_head_rendering.disconnect(dispatch_uid="probe_sig")
@@ -195,9 +191,7 @@ class TestInstallAndGo:
 
         from tests.fakepro import seo_extensions
 
-        out = Template("{% load seo_suite %}{% seo_head %}").render(
-            TplContext({"request": rf.get("/")})
-        )
+        out = Template("{% load seo_suite %}{% seo_head %}").render(TplContext({"request": rf.get("/")}))
         assert 'name="pro-verify"' in out
         assert seo_extensions.EVENTS["resolved"] >= 1
 

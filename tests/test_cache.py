@@ -147,9 +147,7 @@ class _UncacheableProvider(Provider):
 
 @pytest.mark.django_db
 class TestCountersSurviveExpiry:
-    def test_object_counter_recreated_after_expiry_does_not_reuse_old_entries(
-        self, django_capture_on_commit_callbacks
-    ):
+    def test_object_counter_recreated_after_expiry_does_not_reuse_old_entries(self, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):
             page = Page.objects.create(title="Before", slug="exp")
         with override_settings(SEO_SUITE=CACHE_ON):

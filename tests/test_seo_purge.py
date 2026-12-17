@@ -115,9 +115,7 @@ class TestModes:
         make_records(2, age_days=1)
         _, out, _ = run("--list")
         # the 404 log's, the imports' and the IndexNow queue's own targets are registered when their apps are installed
-        assert [
-            line for line in out.splitlines() if not line.startswith(("notfound:", "imports:", "indexnow:"))
-        ] == [
+        assert [line for line in out.splitlines() if not line.startswith(("notfound:", "imports:", "indexnow:"))] == [
             "events: 0 rows, retention off",
             "log: 2 rows, keep 30 days, row cap 1,000, test log",
         ]

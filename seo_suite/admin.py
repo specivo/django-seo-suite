@@ -35,8 +35,7 @@ class RobotsTxtAdmin(AiCrawlerPresetsMixin, IndexingGuardNoticeMixin, admin.Mode
     def get_fieldsets(self, request, obj=None):
         if obj is None:
             description = _(
-                "Saving publishes this immediately as the live robots.txt; "
-                "the current version is kept as history."
+                "Saving publishes this immediately as the live robots.txt; the current version is kept as history."
             )
         else:
             description = _(

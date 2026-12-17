@@ -354,8 +354,7 @@ def check_default_schema_profiles(app_configs=None, **kwargs) -> list[checks.Che
         return []
     return [
         checks.Warning(
-            f"SEO_SUITE['DEFAULT_SCHEMA_PROFILES'] has unregistered profile keys: "
-            f"{', '.join(map(repr, unknown))}.",
+            f"SEO_SUITE['DEFAULT_SCHEMA_PROFILES'] has unregistered profile keys: {', '.join(map(repr, unknown))}.",
             hint=f"Registered keys: {', '.join(schema_registry.keys())}.",
             id="seo_suite.W005",
         )

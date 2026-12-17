@@ -632,4 +632,3 @@ class TestVersionMigrationCheck:
         RobotsTxt.objects.create(content="a")
         with pytest.raises(IntegrityError):
             RobotsTxt(content="b", version=1).save(_keep_version=True)
-

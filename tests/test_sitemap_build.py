@@ -170,9 +170,7 @@ class TestBuild:
         from tests.testapp.models import Event
 
         settings.SEO_SUITE = {"SITEMAPS": {**SECTIONS, "events": "tests.testapp.sitemaps.EventSitemap"}}
-        Article.objects.create(
-            title="A", slug="a", updated_at=datetime.datetime(2026, 1, 2, tzinfo=datetime.UTC)
-        )
+        Article.objects.create(title="A", slug="a", updated_at=datetime.datetime(2026, 1, 2, tzinfo=datetime.UTC))
         Event.objects.create(slug="e")
         assert _run("--output", tmp_path, "--base-url", "https://example.com/") == 0
         before = (tmp_path / "sitemap.xml").read_text()

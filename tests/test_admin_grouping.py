@@ -11,9 +11,7 @@ def _app(label, name, *model_names):
         "name": name,
         "app_url": f"/admin/{label}/",
         "has_module_perms": True,
-        "models": [
-            {"name": m, "object_name": m, "admin_url": f"/admin/{label}/{m.lower()}/"} for m in model_names
-        ],
+        "models": [{"name": m, "object_name": m, "admin_url": f"/admin/{label}/{m.lower()}/"} for m in model_names],
     }
 
 
