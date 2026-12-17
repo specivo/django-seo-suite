@@ -15,7 +15,7 @@
 #   $PYTHON -m pytest -q -p no:cacheprovider        (and again with SEO_SUITE_TEST_SITES=1)
 # With COMMAND it runs once per target, with SEO_SUITE_TEST_DATABASE_URL and
 # SEO_SUITE_TEST_DB (the target name) set, for example:
-#   sh scripts/test-databases.sh mysql -- tox -e db-py312-dj52-mysql
+#   sh scripts/test-databases.sh mysql -- tox -e db-py312-dj61-mysql
 #   sh scripts/test-databases.sh sqlitewal mysql -- .venv/bin/python -m pytest -m perf tests/perf -q
 #
 # Environment:

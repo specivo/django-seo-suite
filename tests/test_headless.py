@@ -9,7 +9,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID
 
-import django
 import pytest
 from django.apps import apps
 from django.core.checks import Error
@@ -206,7 +205,7 @@ class _Odd:
 
 class TestJsonSafe:
     def test_lazy_safe_date_decimal_uuid_values(self):
-        when = datetime.datetime(2026, 12, 15, 10, 30, tzinfo=datetime.timezone.utc)
+        when = datetime.datetime(2026, 12, 15, 10, 30, tzinfo=datetime.UTC)
         metadata = SeoMetadata.partial(
             title=_lazy_str("Lazy title"),
             meta_description=SafeString("Safe <b>description</b>"),
@@ -326,7 +325,7 @@ class TestEveryFreeSchemaProfile:
             full_name="Ann Example",
             description=SafeString("A description"),
             get_absolute_url=lambda: "/things/1/",
-            created=datetime.datetime(2026, 1, 2, 3, 4, tzinfo=datetime.timezone.utc),
+            created=datetime.datetime(2026, 1, 2, 3, 4, tzinfo=datetime.UTC),
             modified=datetime.date(2026, 2, 3),
             author=author,
             image="/media/a.png",
@@ -745,8 +744,8 @@ def _with_login_required_middleware():
 
 
 needs_login_required_middleware = pytest.mark.skipif(
-    not apps.is_installed("django.contrib.auth") or django.VERSION < (5, 1),
-    reason="LoginRequiredMiddleware needs Django 5.1+ and django.contrib.auth",
+    not apps.is_installed("django.contrib.auth"),
+    reason="LoginRequiredMiddleware needs django.contrib.auth",
 )
 
 

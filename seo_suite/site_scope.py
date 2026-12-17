@@ -23,7 +23,6 @@ importing it needs the app registry to be ready.
 
 from __future__ import annotations
 
-import django
 from django.db import models
 from django.db.models import F, Q
 from django.db.models.functions import Coalesce
@@ -58,14 +57,12 @@ def site_scope_check(name: str) -> models.CheckConstraint:
     condition = Q(site_id__isnull=True, site_scope=ALL_SITES_SCOPE) | Q(
         site_id__isnull=False, site_id__gte=1, site_scope=F("site_id")
     )
-    # Django 5.1 renamed ``check=`` to ``condition=`` (6.0 drops ``check=``); 4.2 knows only ``check=``.
-    keyword = "condition" if django.VERSION >= (5, 1) else "check"
     # Through full_clean() only site 0 can fail it (validate_constraints() derives
     # site_scope first), so the message speaks of that case.
     return models.CheckConstraint(
         name=name,
         violation_error_message=_("Site 0 is not a valid site: leave the site blank to apply to all sites."),
-        **{keyword: condition},
+        condition=condition,
     )
 
 

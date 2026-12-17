@@ -51,8 +51,9 @@ class AutoRedirectMixin(models.Model):
     save.alters_data = True
 
     @classmethod
-    def from_db(cls, db, field_names, values):
-        instance = super().from_db(db, field_names, values)
+    def from_db(cls, db, field_names, values, **kwargs):
+        # kwargs: fetch_mode from Django 6.1.
+        instance = super().from_db(db, field_names, values, **kwargs)
         auto.take_snapshot(instance, field_names, values)
         return instance
 

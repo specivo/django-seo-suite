@@ -202,7 +202,7 @@ def _plain_locations(sitemap: Sitemap, items: list, site) -> list[tuple[Any, str
     domain = sitemap.get_domain(site)
     if indexing_blocked(host=domain):
         return []
-    scheme = sitemap.get_protocol("https")  # Django 4.2 would default to http (and warn)
+    scheme = sitemap.get_protocol("https")
     pairs = []
     for item in items:
         keys = [(item, lang) for lang in sitemap.get_languages_for_item(item)] if sitemap.i18n else [item]

@@ -17,7 +17,7 @@ models you can't edit.
 - **No required apps.** The core ships two tables (the versioned `robots.txt`
   history and the admin preferences) and works without `django.contrib.sites`
   (detected at runtime).
-- **One dependency:** Django (4.2+). Python 3.10+.
+- **One dependency:** Django (5.2+). Python 3.11+.
 - **Multi-provider resolver.** Metadata is merged from several sources by a clear
   precedence, then rendered by template tags.
 - **Built for extension.** A separate package can add capability through stable,
@@ -358,19 +358,19 @@ started one at a time and removed when the run ends; PostgreSQL runs only when
 ```bash
 PYTHON=.venv/bin/python sh scripts/test-databases.sh                      # every database
 sh scripts/test-databases.sh sqlitewal mariadb                             # some of them
-sh scripts/test-databases.sh mysql -- tox -e db-py312-dj52-mysql           # any command, per database
+sh scripts/test-databases.sh mysql -- tox -e db-py312-dj61-mysql           # any command, per database
 SEO_SUITE_TEST_MYSQL_PORT=43306 sh scripts/test-databases.sh mysql         # another host port
 ```
 
-The tox environments `db-py312-dj52-{sqlitefile,sqlitewal,postgres,mysql,mariadb}`
+The tox environments `db-py312-dj61-{sqlitefile,sqlitewal,postgres,mysql,mariadb}`
 do the same with their own virtualenv and drivers; for the server databases
 they read `SEO_SUITE_TEST_{POSTGRES,MYSQL,MARIADB}_URL` (defaults match the
 script's ports). `mysqlclient` builds from source on macOS: install the MySQL
 client libraries (`brew install mysql-client`) and set
 `PKG_CONFIG_PATH=$(brew --prefix mysql-client)/lib/pkgconfig`.
 
-Django's minimum server versions: MySQL 8.0.11 (Django 5.2, 6.0; "8" for 4.2),
-MariaDB 10.4 (Django 4.2), 10.5 (5.2), 10.6 (6.0).
+Django's minimum server versions: MySQL 8.0.11 (Django 5.2, 6.0), 8.4 (6.1);
+MariaDB 10.5 (5.2), 10.6 (6.0), 10.11 (6.1).
 
 ### Performance tests
 

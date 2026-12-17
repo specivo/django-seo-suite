@@ -222,12 +222,14 @@ def _install_snapshot_hooks(model) -> None:
     own_from_db = model.__dict__.get("from_db")
     own_refresh = model.__dict__.get("refresh_from_db")
 
+    # wraps() gives the wrapper the signature of the from_db it replaces, so
+    # Django 6.1 passes fetch_mode in kwargs only when that one accepts it.
     @functools.wraps(model.from_db.__func__)
-    def from_db(cls, db, field_names, values):
+    def from_db(cls, db, field_names, values, **kwargs):
         if own_from_db is not None:  # classmethod or staticmethod defined on the model itself
-            instance = own_from_db.__get__(None, cls)(db, field_names, values)
+            instance = own_from_db.__get__(None, cls)(db, field_names, values, **kwargs)
         else:
-            instance = super(model, cls).from_db(db, field_names, values)
+            instance = super(model, cls).from_db(db, field_names, values, **kwargs)
         take_snapshot(instance, field_names, values)
         return instance
 

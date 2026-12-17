@@ -30,8 +30,8 @@ class _Item:
     full_name = "Jane Doe"
     meta_description = "A lamp made of brass."
     og_image = "/media/lamp.png"
-    date_published = datetime.datetime(2026, 5, 7, 8, 0, tzinfo=datetime.timezone.utc)
-    updated_at = datetime.datetime(2026, 5, 8, 8, 0, tzinfo=datetime.timezone.utc)
+    date_published = datetime.datetime(2026, 5, 7, 8, 0, tzinfo=datetime.UTC)
+    updated_at = datetime.datetime(2026, 5, 8, 8, 0, tzinfo=datetime.UTC)
     author_name = "Jane Doe"
     sku = "L1"
     brand = "Acme"

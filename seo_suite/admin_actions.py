@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 
+import django
 from django.contrib import admin, messages
 from django.contrib.admin.options import IS_POPUP_VAR
 from django.db.transaction import TransactionManagementError
@@ -34,6 +35,13 @@ from .maintenance import PurgeResult, _check_queryset, delete_in_batches, purge_
 
 logger = logging.getLogger("seo_suite")
 
+if django.VERSION >= (6, 1):
+    from django.contrib.admin import ActionLocation
+
+    CHANGE_LIST = ActionLocation.CHANGE_LIST
+else:  # Django 5.2 and 6.0 have actions on the changelist only
+    CHANGE_LIST = None
+
 # A count of the rows left stops here, so the message never counts a whole big table.
 REMAINING_COUNT_CAP = 10_000
 
@@ -42,19 +50,28 @@ REMAINING_COUNT_CAP = 10_000
 SELECTION_KEYS_CAP = 1_000
 
 
+def super_get_actions(parent, request, action_location):
+    """``parent.get_actions()``, passing ``action_location`` (Django 6.1+) only when it was given."""
+    if action_location is None:
+        return parent.get_actions(request)
+    return parent.get_actions(request, action_location=action_location)
+
+
 class PurgeActionsMixin:
     """Adds the two bounded purge actions to a ``ModelAdmin``; set ``purge_target``."""
 
     purge_target: str = ""
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
+    def get_actions(self, request, action_location=None):
+        # action_location: Django 6.1 (actions on the change form); older versions call get_actions(request).
+        actions = super_get_actions(super(), request, action_location)
+        if action_location not in (None, CHANGE_LIST):
+            return actions
         if self.actions is None or IS_POPUP_VAR in request.GET or not self.has_delete_permission(request):
             return actions
         for name in ("purge_old_entries", "purge_selected_in_batches"):
             if name not in actions:
-                func = getattr(type(self), name)
-                actions[name] = (func, name, func.short_description)
+                actions[name] = self.get_action(name)
         return actions
 
     @admin.action(description=_("Purge entries past the retention period (one batch run)"), permissions=["delete"])

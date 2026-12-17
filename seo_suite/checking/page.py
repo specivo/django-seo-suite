@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlsplit
@@ -141,7 +141,7 @@ class Page:
     def expired(self) -> bool:
         """``unavailable_after`` (meta or header, any crawler) is in the past."""
         when = self.robots().unavailable_after or self.robots("googlebot").unavailable_after
-        return when is not None and when < datetime.now(timezone.utc)
+        return when is not None and when < datetime.now(UTC)
 
 
 def _combine(values) -> RobotsDirectives:

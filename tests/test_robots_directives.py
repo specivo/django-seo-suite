@@ -3,7 +3,7 @@
 import logging
 import pickle
 import types
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from django.apps import apps
@@ -25,7 +25,6 @@ from seo_suite.robots import RobotsDirectives, _parse_cached, is_noindex
 from seo_suite.sitemaps import SeoSitemap
 
 rf = RequestFactory()
-UTC = timezone.utc
 R = RobotsDirectives
 
 

@@ -296,6 +296,25 @@ class TestAdminActions:
         actions = model_admin.get_actions(staff_request)
         assert {"purge_old_entries", "purge_selected_in_batches"} <= set(actions)
 
+    def test_action_choices_give_no_deprecation_warning(self, model_admin, staff_request):
+        """Django 6.1 deprecates a ``get_actions()`` override without ``action_location``."""
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            names = {name for name, _label in model_admin.get_action_choices(staff_request)}
+        assert {"purge_old_entries", "purge_selected_in_batches"} <= names
+
+    def test_not_offered_on_the_change_form(self, model_admin, staff_request):
+        import django
+
+        if django.VERSION < (6, 1):
+            pytest.skip("actions on the change form are new in Django 6.1")
+        from django.contrib.admin import ActionLocation
+
+        actions = model_admin.get_actions(staff_request, action_location=ActionLocation.CHANGE_FORM)
+        assert not {"purge_old_entries", "purge_selected_in_batches"} & set(actions)
+
     def test_not_offered_without_delete_permission(self, model_admin):
         request = RequestFactory().get("/")
         request.user = User.objects.create_user("viewer", is_staff=True)

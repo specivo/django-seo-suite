@@ -17,8 +17,7 @@ column. For a model with ``SeoModelFieldsMixin``, use it in your admin::
 
 from __future__ import annotations
 
-from datetime import datetime
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from django import forms
@@ -114,8 +113,8 @@ class _UtcDateTimeField(forms.DateTimeField):
             if result is None:
                 result = forms.BaseTemporalField.to_python(self, value)  # the input formats, naive
         if timezone.is_aware(result):
-            return result.astimezone(dt_timezone.utc)
-        return result.replace(tzinfo=dt_timezone.utc)
+            return result.astimezone(UTC)
+        return result.replace(tzinfo=UTC)
 
     def prepare_value(self, value):
         return value  # shown as stored (UTC), never converted to the current time zone

@@ -18,6 +18,10 @@ no existing response, apart from the points listed under "Upgrade notes".
 
 Read these before upgrading from 0.4.0.
 
+- **Breaking: Django 5.2 or later and Python 3.11 or later are required.**
+  Django 4.2 and Python 3.10 are no longer supported. Each release supports the
+  newest Django release; a Django version is dropped when the Django project
+  ends its support.
 - **Breaking: the view decorator `robots_tag` is now `x_robots_tag`** (in
   `seo_suite.decorators` and `seo_suite.extension`). There is no alias: update
   imports and `@robots_tag(...)` uses.
@@ -156,6 +160,8 @@ Read these before upgrading from 0.4.0.
 
 ### Added
 
+- **Django 6.1** support (tested with Python 3.12 to 3.15), and **Python 3.15**
+  with Django 6.1.
 - **Redirect manager**, the optional app `seo_suite.contrib.redirects`:
   - `RedirectMiddleware` answers 404 responses with 301, 302, 307, 308, 410 or
     451 from rules kept in the admin. Rules can apply to one site or language

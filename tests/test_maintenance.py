@@ -4,7 +4,7 @@ The helper commits each batch on its own, so these tests run with autocommit
 (``transaction=True``), as the purge does in production.
 """
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from django.db import OperationalError, connection, transaction
@@ -29,7 +29,7 @@ from tests.testapp.models import Author, ExternalDocument, PerfRecord, Post, Pur
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NOW = datetime(2026, 6, 1, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 1, tzinfo=UTC)
 
 
 def make_records(count, *, start_pk=None, age_days=0):

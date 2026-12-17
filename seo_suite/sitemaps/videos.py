@@ -201,7 +201,7 @@ def _w3c_datetime(value: datetime.datetime, name: str) -> str:
         raise Dropped(f"{name} has no usable time zone")
     if offset % datetime.timedelta(minutes=1):
         # W3C allows only +hh:mm; historical local mean time has seconds in its offset.
-        value = value.astimezone(datetime.timezone.utc)
+        value = value.astimezone(datetime.UTC)
     return value.replace(microsecond=0).isoformat()
 
 

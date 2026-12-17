@@ -28,7 +28,7 @@ def _block(index: int) -> dict:
         "@type": "Article",
         "headline": f"Headline {index}",
         "description": "A description of the article that is a sentence long.",
-        "datePublished": datetime.datetime(2026, 12, 15, 10, index % 60, tzinfo=datetime.timezone.utc),
+        "datePublished": datetime.datetime(2026, 12, 15, 10, index % 60, tzinfo=datetime.UTC),
         "author": {"@type": "Person", "name": "Ann Example", "url": "https://example.com/ann/"},
         "image": ["https://example.com/a.png", "https://example.com/b.png"],
         "mainEntityOfPage": f"https://example.com/articles/{index}/",

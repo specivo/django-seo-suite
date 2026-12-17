@@ -127,6 +127,21 @@ def _decode(body: bytes, content_type: str) -> str:
 
 
 # -- in-process ----------------------------------------------------------------------------------
+_DUMMY_EMAIL_BACKEND = "django.core.mail.backends.dummy.EmailBackend"
+
+
+def _no_email_settings() -> dict:
+    """Settings under which nothing the checked views do sends email."""
+    import django
+    from django.conf import settings
+
+    if django.VERSION < (6, 1):
+        return {"EMAIL_BACKEND": _DUMMY_EMAIL_BACKEND}
+    # Django 6.1 deprecates EMAIL_BACKEND in favour of MAILERS.
+    aliases = getattr(settings, "MAILERS", None) or {"default": {}}
+    return {"MAILERS": {alias: {"BACKEND": _DUMMY_EMAIL_BACKEND} for alias in aliases}}
+
+
 class _DropCheckRequests(logging.Filter):
     """Drop ``django.request`` records of the package's own requests (no admin mail for a found 500)."""
 
@@ -202,7 +217,7 @@ class InProcessFetcher:
     def __enter__(self):
         from django.test.utils import override_settings
 
-        self._stack.enter_context(override_settings(EMAIL_BACKEND="django.core.mail.backends.dummy.EmailBackend"))
+        self._stack.enter_context(override_settings(**_no_email_settings()))
         log_filter = _DropCheckRequests()
         request_logger = logging.getLogger("django.request")
         request_logger.addFilter(log_filter)

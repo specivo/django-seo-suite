@@ -251,15 +251,9 @@ def _autodiscover_modules() -> None:
 
 
 def _load_entry_points() -> None:
-    try:
-        from importlib.metadata import entry_points
-    except ImportError:  # pragma: no cover - py<3.8 only
-        return
+    from importlib.metadata import entry_points
 
-    try:
-        eps = entry_points(group="seo_suite.extensions")
-    except TypeError:  # pragma: no cover - older importlib.metadata API
-        eps = entry_points().get("seo_suite.extensions", [])
+    eps = entry_points(group="seo_suite.extensions")
 
     for ep in eps:
         name = getattr(ep, "name", ep)

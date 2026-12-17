@@ -21,7 +21,7 @@ from django.utils import timezone
 from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
-from seo_suite.admin_actions import PurgeActionsMixin
+from seo_suite.admin_actions import PurgeActionsMixin, super_get_actions
 
 from .admin_transfer import RedirectTransferMixin
 from .changes import bulk_changes, invalidate_redirects
@@ -246,8 +246,9 @@ class NotFoundPathAdmin(PurgeActionsMixin, admin.ModelAdmin):
         # Only the flag: hits and last_seen may have moved since the form was loaded.
         obj.save(update_fields=["ignored"])
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
+    def get_actions(self, request, action_location=None):
+        # action_location: Django 6.1 (actions on the change form); older versions call get_actions(request).
+        actions = super_get_actions(super(), request, action_location)
         # Its confirmation page lists every selected object; the bounded purge actions replace it.
         actions.pop("delete_selected", None)
         if not request.user.has_perm(f"{Redirect._meta.app_label}.add_redirect"):

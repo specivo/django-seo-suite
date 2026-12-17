@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import UTC
 from urllib.parse import urlsplit
 
 from django.views.decorators.debug import sensitive_variables
@@ -113,7 +113,7 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
         else:
             when = email.utils.parsedate_to_datetime(value)
             if when.tzinfo is None:
-                when = when.replace(tzinfo=timezone.utc)
+                when = when.replace(tzinfo=UTC)
             seconds = when.timestamp() - (now if now is not None else time.time())
     except (TypeError, ValueError, IndexError, OverflowError):
         return None

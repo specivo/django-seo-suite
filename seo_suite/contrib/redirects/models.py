@@ -19,7 +19,6 @@ column, its manager and the check come from the shared :mod:`seo_suite.site_scop
 
 from __future__ import annotations
 
-import django
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
@@ -29,13 +28,10 @@ from seo_suite.site_scope import SiteScopeMixin, SiteScopeQuerySet, site_scope, 
 
 from . import normalise
 
-# Django 5.1 renamed CheckConstraint(check=...) to condition=; 6.0 removed check=.
-_CHECK_KWARG = "condition" if django.VERSION >= (5, 1) else "check"
-
 
 def check_constraint(condition: Q, name: str) -> models.CheckConstraint:
     """A ``CheckConstraint`` built with the keyword the running Django version accepts."""
-    return models.CheckConstraint(name=name, **{_CHECK_KWARG: condition})
+    return models.CheckConstraint(name=name, condition=condition)
 
 
 #: Columns the derived keys come from: an ``update()`` of them would leave the keys stale.

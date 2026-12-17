@@ -1,4 +1,4 @@
-"""The package runs on its lowest declared Python (``requires-python``, 3.10).
+"""The package runs on its lowest declared Python (``requires-python``, 3.11).
 
 Names added to the standard library later fail only on the old interpreter, and
 only on the code path that uses them, so they are rejected here on every Python.
@@ -11,14 +11,19 @@ import seo_suite
 
 PACKAGE = Path(seo_suite.__file__).parent
 
-#: (module, attribute) pairs that need a newer Python than 3.10.
+#: (module, attribute) pairs that need a newer Python than 3.11.
 NEWER_THAN_FLOOR = {
-    ("datetime", "UTC"): "3.11; use datetime.timezone.utc",
-    ("enum", "StrEnum"): "3.11",
-    ("typing", "Self"): "3.11",
     ("typing", "override"): "3.12",
+    ("itertools", "batched"): "3.12",
+    ("typing", "TypeIs"): "3.13",
+    ("typing", "ReadOnly"): "3.13",
+    ("warnings", "deprecated"): "3.13",
+    ("copy", "replace"): "3.13",
+    ("os", "process_cpu_count"): "3.13",
+    ("queue", "ShutDown"): "3.13",
+    ("uuid", "uuid7"): "3.14",
 }
-NEWER_MODULES = {"tomllib": "3.11"}
+NEWER_MODULES = {"annotationlib": "3.14", "compression": "3.14", "string.templatelib": "3.14"}
 
 
 def _uses(tree):
@@ -40,7 +45,7 @@ def _uses(tree):
                     yield node.lineno, f"{alias.name} needs Python {NEWER_MODULES[alias.name]}"
 
 
-def test_package_uses_nothing_newer_than_python_310():
+def test_package_uses_nothing_newer_than_python_311():
     problems = [
         f"{path.relative_to(PACKAGE.parent)}:{line}: {message}"
         for path in sorted(PACKAGE.rglob("*.py"))

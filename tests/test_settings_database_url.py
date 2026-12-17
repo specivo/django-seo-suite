@@ -51,9 +51,10 @@ def test_sqlite_file_url_is_the_test_database(url, path):
     assert db == {"ENGINE": "django.db.backends.sqlite3", "NAME": path, "TEST": {"NAME": path}}
 
 
-def test_sqlite_journal_mode_is_passed_to_the_connection_hook():
+def test_sqlite_journal_mode_is_set_by_the_init_command():
     db = _database_from_url("sqlite:////var/tmp/seo.sqlite3?journal_mode=WAL")
-    assert db["TEST"] == {"NAME": "/var/tmp/seo.sqlite3", "JOURNAL_MODE": "wal"}
+    assert db["TEST"] == {"NAME": "/var/tmp/seo.sqlite3"}
+    assert db["OPTIONS"] == {"init_command": "PRAGMA journal_mode=wal"}
 
 
 @pytest.mark.parametrize(

@@ -119,9 +119,9 @@ def _sqlite_database(parts) -> dict:
         "TEST": {"NAME": path},
     }
     if journal_mode:
-        # Not a Django key: tests/conftest.py reads it and sets the pragma on
-        # every new connection (Django 4.2 has no SQLite init_command).
-        database["TEST"]["JOURNAL_MODE"] = journal_mode
+        # Run on every new connection; WAL is a property of the file, so setting
+        # it again is harmless.
+        database["OPTIONS"] = {"init_command": f"PRAGMA journal_mode={journal_mode}"}
     return database
 
 

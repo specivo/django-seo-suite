@@ -26,7 +26,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import __version__
@@ -181,7 +181,7 @@ class _Run:
         return {
             "kind": "seo_snapshot",
             "schema": RECORD_VERSION,
-            "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "created": datetime.now(UTC).isoformat(timespec="seconds"),
             "package_version": __version__,
             "mode": "http" if opts.base_url else "inprocess",
             "base_url": opts.base_url,
