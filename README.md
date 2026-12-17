@@ -326,6 +326,7 @@ SEO_SUITE_TEST_SITES=1 pytest            # sites framework on
 SEO_SUITE_TEST_NO_CONTRIB=1 pytest       # core only
 SEO_SUITE_TEST_PRO=1 pytest              # with a fake extension package
 ruff check seo_suite tests scripts      # lint, including the complexity limits
+ruff format seo_suite tests scripts     # code style (CI runs it with --check)
 tox                                      # full Python × Django matrix
 sh scripts/check-action-pins.sh          # every GitHub Action pinned by commit SHA
 uvx complexipy seo_suite --failed        # functions above cognitive complexity 15
