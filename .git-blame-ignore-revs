@@ -1,0 +1,6 @@
+# Formatting-only commits. Use with:
+#   git blame --ignore-revs-file .git-blame-ignore-revs
+# or once per clone: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: apply ruff format
+8f72b0f60aefb66058c21d67b1512346f9175876
