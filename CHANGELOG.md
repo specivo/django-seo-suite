@@ -6,7 +6,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-16
+## [0.5.0] - 2026-12-17
 
 Technical SEO in one release: redirects and a 404 log, indexing control,
 sitemap indexes with images, video and news, IndexNow, metadata for headless
