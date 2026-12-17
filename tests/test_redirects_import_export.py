@@ -331,7 +331,8 @@ class TestImport:
         assert code == 1
         assert "2 created" in out and "2 not imported" in out
         assert "row 2:" in err and "row 3:" in err
-        problems = list(csv.DictReader(errors.open()))
+        with errors.open(newline="") as handle:
+            problems = list(csv.DictReader(handle))
         assert [problem["row"] for problem in problems] == ["2", "3"]
         assert set(Redirect.objects.values_list("source", flat=True)) == {"/a", "/f"}
 
@@ -1162,7 +1163,8 @@ class TestRunsOfOneImport:
         errors = tmp_path / "e.csv"
         while run_import(path, "--batch-size", "1", "--max-seconds", "0", "--errors", str(errors))[0] == 2:
             pass
-        got = list(csv.reader(errors.open()))
+        with errors.open(newline="") as handle:
+            got = list(csv.reader(handle))
         assert got[0] == ["row", "line", "level", "message"]
         assert [row[0] for row in got[1:]] == ["1", "3"]
 

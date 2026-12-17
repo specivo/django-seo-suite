@@ -79,14 +79,20 @@ def _no_network(request, monkeypatch):
         return  # the deselected real-endpoint test (pytest -m live_indexnow)
     real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
 
+    def refuse(sock, address):
+        # Close the socket here: the error is no OSError, so socket.create_connection
+        # would not close it, and -W error turns the leaked socket into a failure.
+        sock.close()
+        raise NetworkAccessInTests(f"network access in tests: {address!r}")
+
     def connect(self, address):
         if not _is_loopback(address):
-            raise NetworkAccessInTests(f"network access in tests: {address!r}")
+            refuse(self, address)
         return real_connect(self, address)
 
     def connect_ex(self, address):
         if not _is_loopback(address):
-            raise NetworkAccessInTests(f"network access in tests: {address!r}")
+            refuse(self, address)
         return real_connect_ex(self, address)
 
     real_getaddrinfo = socket.getaddrinfo
