@@ -67,11 +67,16 @@ class WorkFile:
         self.path = Path(path)
         self.holder = uuid.uuid4().hex
         self.db = sqlite3.connect(str(self.path), timeout=10, isolation_level=None)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        # A commit lost in a crash only leaves the committed length behind the output, which the
-        # next run cuts back and fetches again: no fsync per commit needed.
-        self.db.execute("PRAGMA synchronous=NORMAL")
-        self.db.executescript(self.schema)
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL")
+            # A commit lost in a crash only leaves the committed length behind the output, which the
+            # next run cuts back and fetches again: no fsync per commit needed.
+            self.db.execute("PRAGMA synchronous=NORMAL")
+            self.db.executescript(self.schema)
+        except BaseException:
+            # Not a database (or locked, or read-only): the caller never gets an object to close.
+            self.db.close()
+            raise
 
     def close(self) -> None:
         self.db.close()

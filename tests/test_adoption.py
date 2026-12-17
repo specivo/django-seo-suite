@@ -815,6 +815,27 @@ class TestSnapshotInProcess:
             other.acquire(600)
         other.close()
 
+    def test_a_file_that_is_no_database_leaves_no_open_connection(self, tmp_path, monkeypatch):
+        import sqlite3
+
+        from seo_suite.adoption import workfile
+
+        opened = []
+        real_connect = sqlite3.connect
+
+        def connect(*args, **kwargs):
+            opened.append(real_connect(*args, **kwargs))
+            return opened[-1]
+
+        monkeypatch.setattr(workfile.sqlite3, "connect", connect)
+        state = tmp_path / "text.state"
+        state.write_text("not a database " * 100, encoding="utf-8")
+        with pytest.raises(sqlite3.DatabaseError):
+            WorkFile(state)
+        assert len(opened) == 1
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            opened[0].execute("SELECT 1")
+
     def test_an_existing_file_is_not_overwritten(self, site, tmp_path):
         out = tmp_path / "before.jsonl"
         out.write_text("precious\n", encoding="utf-8")
