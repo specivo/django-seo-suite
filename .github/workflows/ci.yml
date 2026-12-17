@@ -12,14 +12,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Latest release of each supported Django major line (4.2 LTS, 5.2 LTS, 6.0).
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-        django: ["4.2", "5.2", "6.0"]
+        # Latest release of each supported Django line (5.2 LTS, 6.0, 6.1).
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        django: ["5.2", "6.0", "6.1"]
         exclude:
-          - { python: "3.13", django: "4.2" }   # Django 4.2 supports up to Python 3.12
-          - { python: "3.14", django: "4.2" }
-          - { python: "3.10", django: "6.0" }    # Django 6.0 requires Python 3.12+
-          - { python: "3.11", django: "6.0" }
+          - { python: "3.11", django: "6.0" }    # Django 6.0 and 6.1 require Python 3.12+
+          - { python: "3.11", django: "6.1" }
+        include:
+          - { python: "3.15", django: "6.1" }    # Django 5.2 and 6.0 stop at Python 3.14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -43,11 +43,11 @@ jobs:
         run: pytest -q
       # Newest cell only: fail on deprecations so the next Django's removals surface early.
       - name: Test (deprecation warnings as errors)
-        if: matrix.python == '3.14' && matrix.django == '6.0'
+        if: matrix.python == '3.14' && matrix.django == '6.1'
         run: python -W error::DeprecationWarning -W error::PendingDeprecationWarning -m pytest -q
 
   test-postgres:
-    name: PostgreSQL / py3.13 / Django 5.2
+    name: PostgreSQL / py3.13 / Django 6.1
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -73,7 +73,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install "Django~=5.2.0" "psycopg[binary]" pytest pytest-django
+          pip install "Django~=6.1.0" "psycopg[binary]" pytest pytest-django
           pip install -e .
       - name: Test (contrib on, sites off)
         run: pytest -q
@@ -81,10 +81,10 @@ jobs:
         env: { SEO_SUITE_TEST_SITES: "1" }
         run: pytest -q
 
-  # MySQL 8.4 LTS: above the minimum (8.0.11) of Django 4.2, 5.2 and 6.0.
+  # MySQL 8.4 LTS: above the minimum (8.0.11) of Django 5.2, 6.0 and 6.1.
   # MariaDB is tested locally only (scripts/test-databases.sh).
   test-mysql:
-    name: MySQL 8.4 / py3.13 / Django 5.2
+    name: MySQL 8.4 / py3.13 / Django 6.1
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -113,7 +113,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libmysqlclient-dev pkg-config
           python -m pip install --upgrade pip
-          pip install "Django~=5.2.0" "mysqlclient>=2.2.1" pytest pytest-django
+          pip install "Django~=6.1.0" "mysqlclient>=2.2.1" pytest pytest-django
           pip install -e .
       - name: Test (contrib on, sites off)
         run: pytest -q
@@ -131,7 +131,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install ruff "Django~=5.2.0"
+          pip install ruff "Django~=6.1.0"
           pip install -e .
       # Includes the complexity limits (C90, PLR09): these fail the build.
       - run: ruff check seo_suite tests scripts

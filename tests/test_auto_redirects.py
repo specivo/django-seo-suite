@@ -753,6 +753,17 @@ class TestRegistry:
         move(doc, commit, slug="three")
         assert rules() == [("/docs/two", "/docs/three/", True)]
 
+    def test_loading_gives_no_from_db_deprecation_warning(self):
+        """Django 6.1 deprecates a ``from_db()`` that does not accept ``fetch_mode``."""
+        import warnings
+
+        RegisteredDoc.objects.create(slug="doc")
+        article("art")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert [d.slug for d in RegisteredDoc.objects.all()] == ["doc"]
+            assert [a.slug for a in AutoArticle.objects.all()] == ["art"]
+
     def test_registering_twice_replaces(self):
         config = auto_module.registered_models()[RegisteredDoc]
         try:

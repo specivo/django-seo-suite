@@ -116,12 +116,9 @@ def private_fbv(request):
 
 
 def _login_not_required(view):
-    """Django's ``login_not_required`` (5.1+), or the attribute it sets."""
-    try:
-        from django.contrib.auth.decorators import login_not_required
-    except ImportError:
-        view.login_required = False
-        return view
+    """Django's ``login_not_required``."""
+    from django.contrib.auth.decorators import login_not_required
+
     return login_not_required(view)
 
 

@@ -1,22 +1,4 @@
 import pytest
-from django.db.backends.signals import connection_created
-from django.dispatch import receiver
-
-
-@receiver(connection_created, dispatch_uid="seo_suite_tests_sqlite_journal_mode")
-def _set_sqlite_journal_mode(sender, connection, **kwargs):
-    """Apply ``?journal_mode=`` of a file-based SQLite test URL (see tests/settings_test.py).
-
-    The pragma is set per connection because Django 4.2 has no SQLite
-    ``init_command``. WAL is a property of the file, so setting it again on
-    each connection is harmless.
-    """
-    if connection.vendor != "sqlite":
-        return
-    journal_mode = connection.settings_dict.get("TEST", {}).get("JOURNAL_MODE")
-    if journal_mode:
-        with connection.cursor() as cursor:
-            cursor.execute(f"PRAGMA journal_mode={journal_mode}")
 
 
 @pytest.fixture(autouse=True)

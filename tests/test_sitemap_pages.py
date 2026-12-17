@@ -28,7 +28,7 @@ _SITE = types.SimpleNamespace(domain="example.com", name="example.com")
 _HAS_SEOPATH = django_apps.is_installed("seo_suite.contrib.seopath")
 _HAS_SEOOBJECT = django_apps.is_installed("seo_suite.contrib.seoobject")
 _HAS_SITES = django_apps.is_installed("django.contrib.sites")
-UTC = datetime.timezone.utc
+UTC = datetime.UTC
 
 
 def _articles(count, start=0, **fields):

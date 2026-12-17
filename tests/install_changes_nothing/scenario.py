@@ -45,7 +45,7 @@ from seo_suite.providers.view_mixin import SeoViewMixin
 from seo_suite.sitemaps import SeoSitemap
 from tests.testapp.models import Author, Page, Post, Product
 
-UTC = dt.timezone.utc
+UTC = dt.UTC
 
 # --- settings the comparison runs under (the 0.4.0 test settings) ---------------
 

@@ -399,8 +399,8 @@ class TestSubmitCommand:
 
     def test_since(self, on, monkeypatch):
         _noindex(monkeypatch)
-        old = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
-        new = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
+        old = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
+        new = datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)
         for slug, when in (("old", old), ("new", new), ("draft-new", new), ("noidx-new", new)):
             Article.objects.create(title=slug, slug=slug, updated_at=when)
         command, _output = _command("submit", "--since", "2026-11-30")
@@ -413,7 +413,7 @@ class TestSubmitCommand:
             "SITEMAPS": {"secret": SecretSitemap},
             "SITEMAP_HIDDEN": {"secret_path": "k7f3q9x2m4p8r1t6w3z5"},
         }
-        Article.objects.create(title="s", slug="secret-1", updated_at=datetime.datetime.now(datetime.timezone.utc))
+        Article.objects.create(title="s", slug="secret-1", updated_at=datetime.datetime.now(datetime.UTC))
         command, _ = _command("submit", "--since-minutes", "60")
         assert command.exit_code == 0 and on.requests == []
         command, output = _command("submit", "--since-minutes", "60", "--section", "secret")
@@ -421,7 +421,7 @@ class TestSubmitCommand:
 
     def test_guard_sends_nothing(self, on, settings):
         settings.SEO_SUITE = {**settings.SEO_SUITE, "INDEXING_GUARD": True}
-        Article.objects.create(title="a", slug="a", updated_at=datetime.datetime.now(datetime.timezone.utc))
+        Article.objects.create(title="a", slug="a", updated_at=datetime.datetime.now(datetime.UTC))
         _command("submit", f"https://{HOST}/a/")
         _command("submit", "--since-minutes", "5")
         assert on.requests == []
@@ -459,7 +459,7 @@ class TestSubmitCommand:
         from seo_suite.indexnow import submit
 
         for i in range(3):
-            Article.objects.create(title=f"a{i}", slug=f"a{i}", updated_at=datetime.datetime.now(datetime.timezone.utc))
+            Article.objects.create(title=f"a{i}", slug=f"a{i}", updated_at=datetime.datetime.now(datetime.UTC))
         monkeypatch.setattr(submit, "PK_CHUNK", 1)
         ticks = iter(range(0, 1000, 10))
         monkeypatch.setattr(submit.time, "monotonic", lambda: next(ticks))
@@ -621,7 +621,7 @@ class TestHardening:
         assert own_hosts() == {HOST}
 
     def test_https_where_django_42_would_say_http(self, on, monkeypatch):
-        """Django 4.2's ``get_protocol()`` defaults to http; IndexNow asks for https unless ``protocol`` is set."""
+        """IndexNow asks for https unless the sitemap's ``protocol`` is set."""
         from django.contrib.sitemaps import Sitemap
 
         monkeypatch.setattr(Sitemap, "get_protocol", lambda self, protocol=None: self.protocol or protocol or "http")
@@ -645,7 +645,7 @@ class TestHardening:
         from seo_suite.indexnow import submit
 
         for i in range(3):
-            Article.objects.create(title=f"a{i}", slug=f"a{i}", updated_at=datetime.datetime.now(datetime.timezone.utc))
+            Article.objects.create(title=f"a{i}", slug=f"a{i}", updated_at=datetime.datetime.now(datetime.UTC))
         monkeypatch.setattr(submit, "PK_CHUNK", 1)
         ticks = iter(range(0, 100_000, 400))
         monkeypatch.setattr(submit.time, "monotonic", lambda: next(ticks))
@@ -660,7 +660,7 @@ class TestHardening:
                 raise RuntimeError("broken")
 
         settings.SEO_SUITE = {**settings.SEO_SUITE, "SITEMAPS": {"broken": Broken, "articles": PublishedSitemap}}
-        Article.objects.create(title="a", slug="a", updated_at=datetime.datetime.now(datetime.timezone.utc))
+        Article.objects.create(title="a", slug="a", updated_at=datetime.datetime.now(datetime.UTC))
         command, output = _command("submit", "--since-minutes", "5")
         assert on.urls == [f"https://{HOST}/articles/a/"] and "Skipped section broken" in output
 

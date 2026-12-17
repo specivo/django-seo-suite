@@ -587,14 +587,11 @@ _LOGIN_REQUIRED_MIDDLEWARE = "django.contrib.auth.middleware.LoginRequiredMiddle
 
 
 def _login_required_by_default() -> bool:
-    """Whether ``LoginRequiredMiddleware`` (Django 5.1+) or a subclass is in ``MIDDLEWARE``."""
+    """Whether ``LoginRequiredMiddleware`` or a subclass is in ``MIDDLEWARE``."""
     from django.conf import settings
+    from django.contrib.auth.middleware import LoginRequiredMiddleware
     from django.utils.module_loading import import_string
 
-    try:
-        base = import_string(_LOGIN_REQUIRED_MIDDLEWARE)
-    except ImportError:  # Django < 5.1
-        return False
     for entry in settings.MIDDLEWARE:
         if entry == _LOGIN_REQUIRED_MIDDLEWARE:
             return True
@@ -602,7 +599,7 @@ def _login_required_by_default() -> bool:
             middleware = import_string(entry)
         except ImportError:
             continue
-        if isinstance(middleware, type) and issubclass(middleware, base):
+        if isinstance(middleware, type) and issubclass(middleware, LoginRequiredMiddleware):
             return True
     return False
 

@@ -21,7 +21,7 @@ _HAS_SEOOBJECT = django_apps.is_installed("seo_suite.contrib.seoobject")
 # The domain of the URLs: the current Site's with django.contrib.sites, else the request's host.
 HOST = "example.com" if django_apps.is_installed("django.contrib.sites") else "testserver"
 NS = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
-UTC = datetime.timezone.utc
+UTC = datetime.UTC
 SECTIONS = {"articles": "tests.testapp.sitemaps.ArticleSitemap", "events": "tests.testapp.sitemaps.EventSitemap"}
 
 

@@ -35,7 +35,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, fields, replace
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from typing import Any
@@ -274,7 +274,7 @@ def _name(token: str) -> str:
 
 def _aware(value: datetime) -> datetime:
     """``value`` in UTC; a naive value is taken as UTC. One instant has one spelling."""
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _clean_extras(extras: Any) -> tuple[str, ...]:
@@ -441,7 +441,7 @@ def _parse_date(value: str) -> datetime | None:
     try:
         parsed = parse_datetime(value)
         if parsed is None:
-            day = parse_date(value)  # Python 3.10: fromisoformat() does not read a date alone
+            day = parse_date(value)  # a date alone
             parsed = datetime(day.year, day.month, day.day) if day else None
     except (ValueError, OverflowError):
         parsed = None

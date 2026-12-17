@@ -33,18 +33,13 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from re import _constants as _sre_constants
+from re import _parser as _sre_parse
 from urllib.parse import urlsplit
 
 from django.utils.translation import gettext as _
 
 from .normalise import TARGET_EXTERNAL, TARGET_INTERNAL, target_kind
-
-try:  # Python 3.11+
-    from re import _constants as _sre_constants
-    from re import _parser as _sre_parse
-except ImportError:  # pragma: no cover - Python 3.10
-    import sre_constants as _sre_constants
-    import sre_parse as _sre_parse
 
 MAX_PATTERN_LENGTH = 200
 #: Longest normalised path tested against regex rules; a longer path is no regex match.

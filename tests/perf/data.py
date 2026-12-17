@@ -11,7 +11,7 @@ import hashlib
 import os
 import random
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from django.db import models
 
@@ -45,7 +45,7 @@ BATCH_SIZE = 500
 SIZE_ENV = "SEO_SUITE_PERF_SIZE"
 
 # A fixed moment, so generated timestamps do not depend on when the run starts.
-EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
+EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 
 RowFactory = Callable[[int, random.Random], models.Model]
 

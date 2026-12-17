@@ -348,7 +348,7 @@ class SeoSitemap(Sitemap):
         token = _RUN.set(_Run(self, domain, self.get_seo_site_id(site)))
         try:
             entries = [entry for entry in self._seo_entries(list(items)) if entry.excluded is None]
-            scheme = self.get_protocol(protocol or "https")  # Django 4.2 would default to http
+            scheme = self.get_protocol(protocol or "https")
             return [(entry.item, f"{scheme}://{domain}{self._location(entry.django_item)}") for entry in entries]
         finally:
             _RUN.reset(token)
