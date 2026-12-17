@@ -38,7 +38,9 @@ dev = [
     "pytest>=7.0",
     "pytest-django>=4.5",
     "pytest-cov",
-    "ruff",
+    # Pinned: ruff format output can change between ruff releases. CI and tox
+    # pin the same version; bump all three together with a reformat commit.
+    "ruff==0.15.16",
 ]
 
 # Discovery group that third-party extension packages publish into.
@@ -63,7 +65,13 @@ seo_suite = ["templates/**/*.html", "templates/**/*.xml", "locale/*/LC_MESSAGES/
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+# Generated migrations are neither linted nor formatted.
 extend-exclude = ["**/migrations/*"]
+
+[tool.ruff.format]
+# ruff format is the code style; line length comes from [tool.ruff]. None of the
+# selected lint rules conflict with the formatter (no COM812, ISC001, W191, Q or D).
+quote-style = "double"
 
 [tool.ruff.lint]
 # C90 (mccabe) and PLR09 (too many returns/branches/arguments/statements) keep
