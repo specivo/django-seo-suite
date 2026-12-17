@@ -4,6 +4,7 @@ import logging
 import socket
 import threading
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from django.apps import apps as django_apps
@@ -498,6 +499,22 @@ class TestCrawlers:
     @pytest.fixture(autouse=True)
     def _crawler_agent(self, client):
         client.defaults["HTTP_USER_AGENT"] = CRAWLER_UA
+
+    @pytest.fixture(autouse=True)
+    def _own_dns_pool(self, _clear_cache, monkeypatch):
+        """A DNS pool per test, drained before the fake resolver and the cache are reset.
+
+        A test whose lookup times out leaves the worker running after the response.
+        Without the drain it finished after the test: with the real resolver (the
+        monkeypatch undone) it verified the real Googlebot host and stored "verified"
+        for ``GOOGLE_IP`` after the cache was cleared, so a later test was served from
+        that entry. Depending on ``_clear_cache`` and ``monkeypatch`` makes this
+        teardown run first.
+        """
+        pool = ThreadPoolExecutor(max_workers=crawlers.MAX_LOOKUPS, thread_name_prefix="test_dns")
+        monkeypatch.setattr(crawlers, "_executor", pool)
+        yield
+        pool.shutdown(wait=True)  # also waits for the done callbacks (the late store)
 
     @pytest.mark.parametrize("ip", [GOOGLE_IP, BING_IP])
     def test_verified_crawler_served(self, client, dns, verify, ip):
