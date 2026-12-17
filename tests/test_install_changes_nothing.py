@@ -93,7 +93,11 @@ def test_response_is_unchanged_from_040(case, middleware):
     assert actual["status"] == expected["status"], case.path
     assert actual["headers"] == expected["headers"], case.path
     body = actual["body"]
-    if connection.vendor == "mysql":
+    # The baseline was recorded on SQLite. MySQL/MariaDB JSON and PostgreSQL jsonb
+    # store an object with its keys reordered (PostgreSQL: shorter keys first), so
+    # JSON-LD read back from a JSONField (``extra_jsonld``) comes out in another
+    # order. 0.4.0 stored it in the same JSONField, so it did the same there.
+    if connection.vendor in ("mysql", "postgresql"):
         body = same_jsonld_key_order(expected["body"], body)
     assert body == expected["body"], _diff(expected["body"], body)
 
@@ -104,7 +108,7 @@ _LD = '<p>x</p><script type="application/ld+json">{}</script>'
 @pytest.mark.parametrize(
     ("actual", "accepted"),
     [
-        ('{"name": "A", "@type": "Thing"}', True),  # key order only: what MySQL does
+        ('{"name": "A", "@type": "Thing"}', True),  # key order only: what MySQL and PostgreSQL do
         ('{"name": "B", "@type": "Thing"}', False),  # another value
         ('{"name": "\\u0041", "@type": "Thing"}', False),  # same JSON, other escaping
         ('{"name":"A", "@type": "Thing"}', False),  # other separators
