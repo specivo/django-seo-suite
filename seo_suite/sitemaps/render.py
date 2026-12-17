@@ -24,6 +24,7 @@ logger = logging.getLogger("seo_suite")
 SITEMAP_TEMPLATE = "seo_suite/sitemap.xml"
 INDEX_TEMPLATE = "seo_suite/sitemap_index.xml"
 
+
 @dataclass
 class IndexEntry:
     """One ``<sitemap>`` of the index. The attribute names are those of Django's ``SitemapIndexItem``."""

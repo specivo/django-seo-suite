@@ -117,9 +117,7 @@ class TestInternal:
     def test_link_to_a_missing_object_reports_links_broken(self, site):
         pages(**{"/a/": page_with("/missing/", "/ok/"), "/ok/": Spec()})
         found = links("/a/", rule="links.broken")
-        assert [(f["url"], target(f), f["severity"]) for f in found] == [
-            (f"https://{HOST}/a/", "/missing/", "error")
-        ]
+        assert [(f["url"], target(f), f["severity"]) for f in found] == [(f"https://{HOST}/a/", "/missing/", "error")]
         assert found[0]["detail"]["status"] == 404 and found[0]["detail"]["tag"] == "a"
 
     def test_other_4xx(self, site):
@@ -203,9 +201,7 @@ class TestInternal:
             assert not [f for f in found if f["rule"].startswith("links.")]
             assert "2 media link targets not checked (add --media)" in err
             found = links("/a/", extra=("--media",))
-        assert [(f["rule"], target(f), f["severity"]) for f in found] == [
-            ("links.broken", "/media/gone.jpg", "error")
-        ]
+        assert [(f["rule"], target(f), f["severity"]) for f in found] == [("links.broken", "/media/gone.jpg", "error")]
 
     def test_link_to_another_allowed_host_is_external(self, site):
         """``alt.example.com`` is in ``ALLOWED_HOSTS`` but may be another site: never rendered here."""
@@ -827,4 +823,3 @@ def _defaults() -> dict:
     from seo_suite.conf import DEFAULTS
 
     return dict(DEFAULTS["CHECKS"])
-

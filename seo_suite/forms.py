@@ -195,7 +195,7 @@ class RobotsDirectivesField(forms.MultiValueField):
         return directives.serialise(compact=True) or self._required_or_empty()
 
     def _check_other(self, extras: RobotsDirectives) -> None:
-        """"Other directives" may hold only directives that have no control of their own."""
+        """ "Other directives" may hold only directives that have no control of their own."""
         own = [token for token in extras.tokens() if token.partition(":")[0] in _MODELLED]
         valued = [token for token in extras.ineffective if ":" in token]
         valued += [token for token in extras.extras if ":" in token and token.partition(":")[0] in _INEFFECTIVE]
@@ -226,4 +226,3 @@ class RobotsDirectivesField(forms.MultiValueField):
                 code="max_length",
                 params={"value": value, "length": len(value), "max_length": self.max_length},
             )
-

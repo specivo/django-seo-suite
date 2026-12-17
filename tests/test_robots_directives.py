@@ -58,8 +58,11 @@ PARSE_CASES = [
     ("max-snippet:-1, max-snippet:200", {"max_snippet": 200}, "max-snippet:200"),
     ("max-snippet:0, max-snippet:-1", {"max_snippet": 0}, "max-snippet:0"),
     ("max-video-preview:-1, max-video-preview:30", {"max_video_preview": 30}, "max-video-preview:30"),
-    ("max-image-preview:large, max-image-preview:standard", {"max_image_preview": "standard"},
-     "max-image-preview:standard"),
+    (
+        "max-image-preview:large, max-image-preview:standard",
+        {"max_image_preview": "standard"},
+        "max-image-preview:standard",
+    ),
     ("max-image-preview:none, max-image-preview:large", {"max_image_preview": "none"}, "max-image-preview:none"),
     ("nosnippet, nosnippet", {"nosnippet": True}, "nosnippet"),
 ]
@@ -76,8 +79,10 @@ class TestParse:
         ("text", "expected"),
         [
             ("unavailable_after: 2026-09-21", datetime(2026, 9, 21, tzinfo=UTC)),
-            ("unavailable_after: 2026-09-21T15:00:00+02:00",
-             datetime(2026, 9, 21, 15, tzinfo=timezone(timedelta(hours=2)))),
+            (
+                "unavailable_after: 2026-09-21T15:00:00+02:00",
+                datetime(2026, 9, 21, 15, tzinfo=timezone(timedelta(hours=2))),
+            ),
             ("unavailable_after:2026-09-21T15:00:00Z", datetime(2026, 9, 21, 15, tzinfo=UTC)),
             # RFC 822 / RFC 2822, with and without a weekday
             ("unavailable_after: 25 Jun 2010 15:00:00 PST", datetime(2010, 6, 25, 23, tzinfo=UTC)),
@@ -101,8 +106,16 @@ class TestParse:
 
     @pytest.mark.parametrize(
         "token",
-        ["max-snippet:abc", "max-snippet:-2", "max-snippet:", "max-image-preview:huge", "max-video-preview:1.5",
-         "unavailable_after: someday", "unavailable_after:Friday", "noindex:yes"],
+        [
+            "max-snippet:abc",
+            "max-snippet:-2",
+            "max-snippet:",
+            "max-image-preview:huge",
+            "max-video-preview:1.5",
+            "unavailable_after: someday",
+            "unavailable_after:Friday",
+            "noindex:yes",
+        ],
     )
     def test_malformed_values_are_kept_in_extras(self, token, caplog):
         _parse_cached.cache_clear()  # the DEBUG line is logged once per distinct value
@@ -158,8 +171,15 @@ ROUND_TRIP = [
     R(unavailable_after=datetime(2027, 1, 2, 3, 4, 5, tzinfo=UTC)),
     R(unavailable_after=datetime(2027, 1, 2, 3, 4, 5, 600, tzinfo=timezone(timedelta(hours=-5)))),
     R(index=False, extras=("noarchive", "custom:value with spaces")),
-    R(index=True, follow=False, nosnippet=True, max_snippet=0, max_image_preview="standard",
-      unavailable_after=datetime(2030, 12, 31, tzinfo=UTC), extras=("nocache",)),
+    R(
+        index=True,
+        follow=False,
+        nosnippet=True,
+        max_snippet=0,
+        max_image_preview="standard",
+        unavailable_after=datetime(2030, 12, 31, tzinfo=UTC),
+        extras=("nocache",),
+    ),
 ]
 
 
@@ -188,8 +208,10 @@ class TestConstructors:
             ({"noindex": True, "max-snippet": 50}, R(index=False, max_snippet=50)),
             ({"max_snippet": 50, "max_image_preview": "large"}, R(max_snippet=50, max_image_preview="large")),
             ({"nosnippet": True, "notranslate": False, "max_video_preview": None}, R(nosnippet=True)),
-            ({"unavailable_after": datetime(2027, 1, 1, tzinfo=UTC)},
-             R(unavailable_after=datetime(2027, 1, 1, tzinfo=UTC))),
+            (
+                {"unavailable_after": datetime(2027, 1, 1, tzinfo=UTC)},
+                R(unavailable_after=datetime(2027, 1, 1, tzinfo=UTC)),
+            ),
             ({"extras": ["noarchive"], "index": True}, R(index=True, extras=("noarchive",))),
             ({"extras": "noarchive"}, R(extras=("noarchive",))),
         ],
@@ -404,8 +426,7 @@ class TestMergeLadder:
     def _resolve(self, **context):
         return Resolver().resolve(Context(**context))
 
-    @pytest.mark.parametrize("value", ["noindex,follow", {"index": False, "follow": True},
-                                       R(index=False, follow=True)])
+    @pytest.mark.parametrize("value", ["noindex,follow", {"index": False, "follow": True}, R(index=False, follow=True)])
     def test_global_defaults(self, value):
         with override_settings(SEO_SUITE={"ROBOTS_NORMALISE": True, "DEFAULTS": {"robots": value}}):
             assert self._resolve().robots == "noindex, follow"
@@ -498,6 +519,7 @@ class TestCachedEntries:
 
 # ---- sitemap -------------------------------------------------------------------
 
+
 class _Item:
     def __init__(self, url, robots):
         self.url, self.robots = url, robots
@@ -528,6 +550,7 @@ class TestSitemap:
 
 # ---- guard and header ----------------------------------------------------------
 
+
 class TestGuardValues:
     def test_guard_constants_come_from_the_value_object(self):
         assert GUARD_DIRECTIVES == R(index=False, follow=False)
@@ -554,10 +577,22 @@ class TestGuardValues:
 
 # ---- form field ------------------------------------------------------------------
 
+
 def _data(**values):
     """POST data for a form with one ``robots`` RobotsDirectivesField."""
-    keys = ["index", "follow", "nosnippet", "noimageindex", "notranslate", "indexifembedded",
-            "max_snippet", "max_image_preview", "max_video_preview", "unavailable_after", "other"]
+    keys = [
+        "index",
+        "follow",
+        "nosnippet",
+        "noimageindex",
+        "notranslate",
+        "indexifembedded",
+        "max_snippet",
+        "max_image_preview",
+        "max_video_preview",
+        "unavailable_after",
+        "other",
+    ]
     data = {}
     for i, key in enumerate(keys):
         value = values.get(key, "")
@@ -590,9 +625,17 @@ class TestFormField:
 
     @override_settings(TIME_ZONE="UTC")
     def test_every_control(self):
-        data = _data(index="0", follow="1", nosnippet=True, noimageindex=True, max_snippet="-1",
-                     max_image_preview="standard", max_video_preview="0",
-                     unavailable_after="2030-01-02T03:04:05", other="noarchive")
+        data = _data(
+            index="0",
+            follow="1",
+            nosnippet=True,
+            noimageindex=True,
+            max_snippet="-1",
+            max_image_preview="standard",
+            max_video_preview="0",
+            unavailable_after="2030-01-02T03:04:05",
+            other="noarchive",
+        )
         form = _form(data, max_length=None)
         assert form.is_valid(), form.errors
         assert form.cleaned_data["robots"] == (
@@ -674,14 +717,20 @@ class TestContribAdmins:
             pytest.skip("seopath not installed")
         from seo_suite.contrib.seopath.models import SeoPath
 
-        data = {"path": "/saved/", "site_id": "", "language": "", "extra_jsonld": "[]",
-                **_data(index="0", follow="1", other="noarchive")}
+        data = {
+            "path": "/saved/",
+            "site_id": "",
+            "language": "",
+            "extra_jsonld": "[]",
+            **_data(index="0", follow="1", other="noarchive"),
+        }
         response = admin_client.post("/admin/seo_suite_seopath/seopath/add/", data)
         assert response.status_code == 302, response.content.decode()[:2000]
         assert SeoPath.objects.get(path="/saved/").robots == "noindex,follow,noarchive"
 
 
 # ---- system checks ---------------------------------------------------------------
+
 
 class TestChecks:
     @pytest.mark.parametrize(
@@ -725,6 +774,7 @@ class TestChecks:
 
 
 # ---- regression tests from the architecture review --------------------------------
+
 
 class TestReviewRegressions:
     @pytest.mark.parametrize(
@@ -811,6 +861,7 @@ class TestReviewRegressions:
 
 
 # ---- regression tests from the code review ------------------------------------------
+
 
 class TestCodeReviewRegressions:
     def test_scoped_token_after_the_first_is_replaced(self):

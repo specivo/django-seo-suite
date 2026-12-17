@@ -178,8 +178,7 @@ class Command(BaseCommand):
     @staticmethod
     def _block_findings(data, block: ai_crawlers.ManagedBlock, row: RobotsTxt) -> list[str]:
         findings = [
-            f"v{row.version}: {token} is in the managed block but no longer in the presets; "
-            "--refresh removes it."
+            f"v{row.version}: {token} is in the managed block but no longer in the presets; --refresh removes it."
             for token in block.tokens
             if data.get(token) is None
         ]
