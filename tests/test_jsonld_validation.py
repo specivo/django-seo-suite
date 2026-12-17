@@ -350,8 +350,10 @@ class TestLimits:
         assert "objects" in finding.message
 
     def test_json_nested_beyond_the_parser(self):
-        text = "[" * 100_000 + "]" * 100_000
-        assert ids(validate_jsonld(text)) == ["jsonld.too_deep"]
+        # Up to Python 3.14 json.loads() stops with RecursionError; 3.15 reads it and the walk stops at MAX_DEPTH.
+        n = 100_000
+        text = '{"@context": "https://schema.org", "@type": "Product", "a": ' + '{"b": ' * n + "1" + "}" * n + "}"
+        assert "jsonld.too_deep" in ids(validate_jsonld(text))
 
     def test_never_fetches_anything(self, monkeypatch):
         def refuse(*args, **kwargs):
