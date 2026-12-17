@@ -14,18 +14,20 @@ other byte is compared as recorded.
 The scenario uses fixed timestamps and no primary key in any URL, so dates and
 ids need no normalisation.
 
-One more, applied by the test only on MySQL and MariaDB (``same_jsonld_key_order``):
+One more, applied by the test only on MySQL, MariaDB and PostgreSQL
+(``same_jsonld_key_order``):
 
-* The key order of a JSON-LD object read back from a ``JSONField``. MySQL stores
-  JSON in a binary format and returns an object's keys sorted by length, then
-  bytewise, so the ``extra_jsonld`` of a path rule renders as ``{"name": ...,
-  "@type": ..., "@context": ...}`` there, with 0.4.0 and with the current code
-  alike. The baseline was recorded on SQLite, which keeps the order as written.
-  A JSON-LD block of the response is replaced by the baseline's block only when
-  both parse to the same JSON and are made of the same characters (a key order
-  change only moves ``"key": value`` pairs around), so a change of a value, of
-  the escaping (``\\u003c``) or of the separators still fails the comparison.
-  Every other byte of the body is compared as recorded.
+* The key order of a JSON-LD object read back from a ``JSONField``. MySQL's JSON
+  and PostgreSQL's ``jsonb`` store it in a binary format and return an object's
+  keys sorted by length, then bytewise, so the ``extra_jsonld`` of a path rule
+  renders as ``{"name": ..., "@type": ..., "@context": ...}`` there, with 0.4.0
+  (the same ``JSONField``) and with the current code alike. The baseline was
+  recorded on SQLite, which keeps the order as written. A JSON-LD block of the
+  response is replaced by the baseline's block only when both parse to the same
+  JSON and are made of the same characters (a key order change only moves
+  ``"key": value`` pairs around), so a change of a value, of the escaping
+  (``\\u003c``) or of the separators still fails the comparison. Every other
+  byte of the body is compared as recorded.
 """
 
 from __future__ import annotations

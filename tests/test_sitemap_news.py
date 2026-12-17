@@ -547,8 +547,15 @@ class TestRequired:
         assert "news values of sitemap item" in caplog.text and "boom" in caplog.text
 
     def test_xml_invalid_characters_are_removed(self):
-        _article("a", _ago(hours=1), title="Bad\x00\x08 title")
+        # PostgreSQL text columns reject NUL; the hook case below covers NUL there.
+        stored = "Bad\x08 title" if connection.vendor == "postgresql" else "Bad\x00\x08 title"
+        _article("a", _ago(hours=1), title=stored)
         (url,) = _urls(_sitemap())
+        assert url["news"][0].title == "Bad title"
+
+    def test_xml_invalid_characters_from_a_hook_are_removed(self):
+        _article("a", _ago(hours=1))
+        (url,) = _urls(_sitemap(news_title=lambda self, item: "Bad\x00\x08\x1f title"))
         assert url["news"][0].title == "Bad title"
 
 

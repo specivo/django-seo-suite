@@ -110,8 +110,17 @@ jobs:
           python-version: "3.13"
       - name: Install
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmysqlclient-dev pkg-config
+          # mysqlclient builds against the MySQL client headers. The runner image ships
+          # them, next to a MySQL server package of its own that the tests do not use (they
+          # use the service container). Installing the headers again pulled a newer
+          # release and upgraded that server package too, whose post-install script
+          # failed (apt exit 100). So use the image's headers, install them only when
+          # missing, and never upgrade a package that is already installed.
+          if ! pkg-config --exists mysqlclient; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends --no-upgrade libmysqlclient-dev pkg-config
+          fi
+          pkg-config --modversion mysqlclient
           python -m pip install --upgrade pip
           pip install "Django~=6.1.0" "mysqlclient>=2.2.1" pytest pytest-django
           pip install -e .
