@@ -17,6 +17,7 @@ from django.test.utils import CaptureQueriesContext, isolate_apps
 from django.utils import timezone
 
 from seo_suite import cache as cache_module
+from seo_suite.cache import invalidation as cache_invalidation
 from seo_suite.providers.model_mixin import SeoModelMixin
 from tests.testapp.models import Author, Listing, Page, Post
 
@@ -221,7 +222,7 @@ class TestModelsDefinedAfterStartup:
         def boom(model, allow):
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(cache_module, "_wants_receivers", boom)
+        monkeypatch.setattr(cache_invalidation, "_wants_receivers", boom)
         with isolate_apps("tests.testapp"):
 
             class LateBroken(models.Model):

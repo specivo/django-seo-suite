@@ -951,7 +951,7 @@ class TestReviewFixes:
 
     def test_lookup_survives_a_failing_cache(self, django_assert_num_queries):
         rule("/p")
-        with seo_suite(**CACHE_ON), mock.patch("seo_suite.cache._cache") as broken:
+        with seo_suite(**CACHE_ON), mock.patch("seo_suite.cache.backend._cache") as broken:
             broken.return_value.get.side_effect = ConnectionError("down")
             broken.return_value.set.side_effect = ConnectionError("down")
             broken.return_value.add.side_effect = ConnectionError("down")
